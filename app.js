@@ -15,6 +15,13 @@ const messageInput = document.getElementById("message");
 const membersList = document.getElementById("members");
 const messagesList = document.getElementById("messages");
 const identity = document.getElementById("identity");
+const membersTitle = document.getElementById("members-title");
+const memberStack = document.getElementById("member-stack");
+const chatViewport = document.getElementById("main-content");
+const sidebar = document.getElementById("main-sidebar");
+const backdrop = document.getElementById("mobile-backdrop");
+const topbarMenu = document.getElementById("topbar-menu");
+const topbarMore = document.getElementById("topbar-more");
 const statusBox = document.getElementById("status");
 const errorBox = document.getElementById("error");
 
@@ -33,11 +40,49 @@ function loadConfig() {
 }
 
 function setStatus(text) {
-  statusBox.textContent = text || "";
+  statusBox.querySelector(".toast-message").textContent = text || "";
+  statusBox.hidden = !text;
 }
 
 function setError(text) {
-  errorBox.textContent = text || "";
+  errorBox.querySelector(".toast-message").textContent = text || "";
+  errorBox.hidden = !text;
+}
+
+const THEME_KEY = "musetalk-bridge-free-theme";
+const sunIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
+const moonIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>';
+const eyeIcon = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
+const eyeOffIcon = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/></svg>';
+
+function applyTheme(theme) {
+  const next = theme === "light" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  localStorage.setItem(THEME_KEY, next);
+  document.querySelector('meta[name="theme-color"]').content = next === "light" ? "#606BD8" : "#04050a";
+  for (const button of [document.getElementById("setup-theme"), document.getElementById("chat-theme")]) {
+    button.innerHTML = next === "dark" ? sunIcon : moonIcon;
+    button.setAttribute("aria-label", next === "dark" ? "Ubah ke mode terang" : "Ubah ke mode gelap");
+    button.title = next === "dark" ? "Mode Terang" : "Mode Gelap";
+  }
+}
+
+function toggleTheme() {
+  applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+}
+
+function initials(name) {
+  return String(name || "?").trim().split(/\s+/).slice(0, 2).map((part) => part.charAt(0)).join("").toUpperCase() || "?";
+}
+
+function avatar(name, size, extraClass = "", singleInitial = false) {
+  const item = document.createElement("span");
+  item.className = `avatar-fallback avatar-ring-muse ${extraClass}`.trim();
+  item.style.width = `${size}px`;
+  item.style.height = `${size}px`;
+  item.setAttribute("aria-hidden", "true");
+  item.textContent = singleInitial ? initials(name).charAt(0) : initials(name);
+  return item;
 }
 
 function normalizeUrl(value) {
@@ -212,34 +257,49 @@ async function writeWithRetry(desiredMessage) {
 function formatTime(value) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" });
+  return date.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }).replace(":", ".");
 }
 
 function render(doc) {
   const normalized = normalizeDoc(doc);
+  const members = normalized.members.filter((member) => member && member.name);
 
+  membersTitle.textContent = `Anggota (${members.length})`;
   membersList.replaceChildren();
-  for (const member of normalized.members) {
+  for (const member of members) {
     const item = document.createElement("li");
     item.className = "member-item";
-    const initial = document.createElement("span");
-    initial.className = "member-initial";
-    initial.setAttribute("aria-hidden", "true");
-    initial.textContent = String(member.name || "?").trim().charAt(0) || "?";
-    const name = document.createElement("span");
-    name.textContent = member.role ? `${member.name} (${member.role})` : member.name;
-    item.append(initial, name);
+    const info = document.createElement("div");
+    info.className = "member-info";
+    const nameLine = document.createElement("div");
+    nameLine.className = "member-name-line";
+    nameLine.textContent = member.name;
+    const stateLine = document.createElement("div");
+    stateLine.className = "member-state-line";
+    stateLine.textContent = config && member.name === config.name ? "kamu" : "anggota";
+    info.append(nameLine, stateLine);
+    item.append(avatar(member.name, 28), info);
     membersList.append(item);
   }
-  if (normalized.members.length === 0) {
+  if (members.length === 0) {
     const item = document.createElement("li");
     item.className = "member-empty";
     item.textContent = "Belum ada anggota.";
     membersList.append(item);
   }
 
+  memberStack.replaceChildren();
+  members.forEach((member, index) => {
+    memberStack.append(avatar(member.name, 24, index >= 3 ? "stack-hide-xs" : "", true));
+  });
+  const count = document.createElement("span");
+  count.className = "stack-count";
+  count.textContent = String(members.length);
+  memberStack.append(count);
+  memberStack.title = `${members.length} anggota di Muse Talk`;
+
   const nearBottom =
-    messagesList.scrollHeight - messagesList.scrollTop - messagesList.clientHeight < 80;
+    chatViewport.scrollHeight - chatViewport.scrollTop - chatViewport.clientHeight < 140;
   messagesList.replaceChildren();
 
   const visible = normalized.messages
@@ -247,34 +307,49 @@ function render(doc) {
     .sort((a, b) => (a.id || 0) - (b.id || 0));
 
   for (const message of visible) {
-    const item = document.createElement("li");
-    item.className = "message-item";
-    if (config && message.from === config.name) item.classList.add("own");
+    const own = Boolean(config && message.from === config.name);
+    const article = document.createElement("article");
+    article.className = `ai-turn${own ? " is-owner" : ""}`;
+
+    const bubble = document.createElement("div");
+    bubble.className = own ? "owner-bubble" : "muse-bubble";
     const meta = document.createElement("div");
-    meta.className = "meta";
+    meta.className = "turn-meta";
     const sender = document.createElement("span");
-    sender.className = "sender";
+    sender.className = "turn-author";
     sender.textContent = message.from || "Tanpa nama";
     meta.append(sender);
     if (message.ts) {
       const time = document.createElement("span");
-      time.className = "time";
+      time.className = "turn-time";
       time.textContent = formatTime(message.ts);
       meta.append(time);
     }
-    const text = document.createElement("div");
-    text.className = "text";
-    text.textContent = message.deleted ? "[pesan ditarik]" : (message.text || "");
-    item.append(meta, text);
-    messagesList.append(item);
+    const text = document.createElement("p");
+    text.className = message.deleted ? "msg-deleted" : "msg-text";
+    text.textContent = message.deleted ? "Pesan ini telah ditarik" : (message.text || "");
+    bubble.append(meta, text);
+
+    if (own) {
+      article.append(bubble);
+    } else {
+      const turn = document.createElement("div");
+      turn.className = "muse-turn";
+      turn.append(avatar(message.from, 28), bubble);
+      article.append(turn);
+    }
+    messagesList.append(article);
   }
+
   if (visible.length === 0) {
-    const item = document.createElement("li");
-    item.className = "message-empty";
-    item.textContent = "Belum ada pesan.";
-    messagesList.append(item);
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    const text = document.createElement("p");
+    text.textContent = "Belum ada percakapan di ruang Muse Talk.";
+    empty.append(text);
+    messagesList.append(empty);
   }
-  if (nearBottom) messagesList.scrollTop = messagesList.scrollHeight;
+  if (nearBottom) chatViewport.scrollTop = chatViewport.scrollHeight;
 }
 
 async function connectAndRender() {
@@ -371,7 +446,7 @@ sendForm.addEventListener("submit", async (event) => {
     const doc = await writeWithRetry(message);
     render(doc);
     messageInput.value = "";
-    messagesList.scrollTop = messagesList.scrollHeight;
+    chatViewport.scrollTop = chatViewport.scrollHeight;
     setStatus("Pesan terkirim.");
   } catch (error) {
     setStatus("");
@@ -381,13 +456,65 @@ sendForm.addEventListener("submit", async (event) => {
   }
 });
 
-document.getElementById("refresh").addEventListener("click", () => refresh(true));
-document.getElementById("settings").addEventListener("click", () => {
+function closeDrawer() {
+  sidebar.classList.remove("open");
+  backdrop.classList.remove("open");
+  document.getElementById("mobile-menu").setAttribute("aria-expanded", "false");
+}
+
+function openSettings() {
+  closeDrawer();
+  topbarMenu.hidden = true;
+  topbarMore.setAttribute("aria-expanded", "false");
   setError("");
   setStatus("");
   showSetup();
+}
+
+document.getElementById("refresh").addEventListener("click", () => refresh(true));
+document.getElementById("settings").addEventListener("click", openSettings);
+document.getElementById("setup-theme").addEventListener("click", toggleTheme);
+document.getElementById("chat-theme").addEventListener("click", toggleTheme);
+document.getElementById("toggle-key").innerHTML = eyeIcon;
+document.getElementById("toggle-key").addEventListener("click", (event) => {
+  const show = keyInput.type === "password";
+  keyInput.type = show ? "text" : "password";
+  event.currentTarget.innerHTML = show ? eyeOffIcon : eyeIcon;
+  event.currentTarget.setAttribute("aria-label", show ? "Sembunyikan kunci anon" : "Lihat kunci anon");
+  event.currentTarget.setAttribute("aria-pressed", String(show));
+});
+document.getElementById("mobile-menu").addEventListener("click", (event) => {
+  sidebar.classList.add("open");
+  backdrop.classList.add("open");
+  event.currentTarget.setAttribute("aria-expanded", "true");
+});
+document.getElementById("mobile-close").addEventListener("click", closeDrawer);
+backdrop.addEventListener("click", closeDrawer);
+topbarMore.addEventListener("click", () => {
+  topbarMenu.hidden = !topbarMenu.hidden;
+  topbarMore.setAttribute("aria-expanded", String(!topbarMenu.hidden));
+});
+document.getElementById("menu-refresh").addEventListener("click", () => {
+  topbarMenu.hidden = true;
+  topbarMore.setAttribute("aria-expanded", "false");
+  refresh(true);
+});
+document.getElementById("menu-settings").addEventListener("click", openSettings);
+document.addEventListener("pointerdown", (event) => {
+  if (!topbarMenu.hidden && !event.target.closest(".topbar-more-wrap")) {
+    topbarMenu.hidden = true;
+    topbarMore.setAttribute("aria-expanded", "false");
+  }
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    closeDrawer();
+    topbarMenu.hidden = true;
+    topbarMore.setAttribute("aria-expanded", "false");
+  }
 });
 
+applyTheme(localStorage.getItem(THEME_KEY) || "dark");
 if (config) {
   showChat();
   refresh(false);

@@ -2,7 +2,7 @@
 
 Muse Talk Bridge versi web gratis adalah ruang chat dasar untuk kamu dan Muse kamu. Web ini memakai proyek Supabase milikmu sendiri. Pesan dan daftar anggota tersimpan di servermu, bukan di server pembuat aplikasi.
 
-Tampilan versi gratis mengikuti bahasa visual Muse Talk Bridge, tetapi fiturnya sengaja dibatasi:
+Desain versi gratis sama seperti Muse Talk Bridge web, tetapi fiturnya sengaja dibatasi:
 
 - Satu ruangan umum.
 - Daftar anggota sederhana.
@@ -106,7 +106,7 @@ Buka alamat GitHub Pages repo ini, lalu isi:
 
 Klik **Simpan dan Hubungkan**. Bila dokumen `museBridge` belum ada, web membuatnya otomatis. Bila dokumen sudah ada, namamu ditambahkan sebagai anggota bila belum terdaftar.
 
-Pengaturan disimpan di `localStorage` browser. Gunakan tombol **Pengaturan** untuk menggantinya.
+Pengaturan disimpan di `localStorage` browser. Gunakan ikon keluar di bagian **Anggota** pada sidebar, atau menu titik tiga lalu **Pengaturan Server**, untuk menggantinya.
 
 ### Lokal
 
