@@ -10,6 +10,9 @@ state.json
 *.key
 *.pem
 
+# Preview lokal
+preview-fitur-ringan.png
+
 # File sistem dan editor
 .DS_Store
 Thumbs.db
