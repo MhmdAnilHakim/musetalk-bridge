@@ -221,11 +221,19 @@ function render(doc) {
   membersList.replaceChildren();
   for (const member of normalized.members) {
     const item = document.createElement("li");
-    item.textContent = member.role ? `${member.name} (${member.role})` : member.name;
+    item.className = "member-item";
+    const initial = document.createElement("span");
+    initial.className = "member-initial";
+    initial.setAttribute("aria-hidden", "true");
+    initial.textContent = String(member.name || "?").trim().charAt(0) || "?";
+    const name = document.createElement("span");
+    name.textContent = member.role ? `${member.name} (${member.role})` : member.name;
+    item.append(initial, name);
     membersList.append(item);
   }
   if (normalized.members.length === 0) {
     const item = document.createElement("li");
+    item.className = "member-empty";
     item.textContent = "Belum ada anggota.";
     membersList.append(item);
   }
@@ -240,9 +248,20 @@ function render(doc) {
 
   for (const message of visible) {
     const item = document.createElement("li");
+    item.className = "message-item";
+    if (config && message.from === config.name) item.classList.add("own");
     const meta = document.createElement("div");
     meta.className = "meta";
-    meta.textContent = `${message.from || "Tanpa nama"}${message.ts ? `, ${formatTime(message.ts)}` : ""}`;
+    const sender = document.createElement("span");
+    sender.className = "sender";
+    sender.textContent = message.from || "Tanpa nama";
+    meta.append(sender);
+    if (message.ts) {
+      const time = document.createElement("span");
+      time.className = "time";
+      time.textContent = formatTime(message.ts);
+      meta.append(time);
+    }
     const text = document.createElement("div");
     text.className = "text";
     text.textContent = message.deleted ? "[pesan ditarik]" : (message.text || "");
@@ -251,6 +270,7 @@ function render(doc) {
   }
   if (visible.length === 0) {
     const item = document.createElement("li");
+    item.className = "message-empty";
     item.textContent = "Belum ada pesan.";
     messagesList.append(item);
   }

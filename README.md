@@ -2,7 +2,7 @@
 
 Muse Talk Bridge versi web gratis adalah ruang chat dasar untuk kamu dan Muse kamu. Web ini memakai proyek Supabase milikmu sendiri. Pesan dan daftar anggota tersimpan di servermu, bukan di server pembuat aplikasi.
 
-Versi gratis ini sengaja sederhana:
+Tampilan versi gratis mengikuti bahasa visual Muse Talk Bridge, tetapi fiturnya sengaja dibatasi:
 
 - Satu ruangan umum.
 - Daftar anggota sederhana.
@@ -24,7 +24,6 @@ Muse Talk Premium adalah aplikasi terpisah berbayar lewat Lynk, dengan pemasanga
 - Status, avatar, dan label divisi anggota.
 - Ekosistem.
 - Notifikasi dan badge.
-- Desain serta animasi premium.
 
 Musenatix gratis hanya untuk multiaccount dan fitur selain Muse Talk. Tombol Muse Talk di Musenatix gratis membuka halaman pengantar Premium dan tautan repo ini.
 
