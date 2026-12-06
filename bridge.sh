@@ -1,5 +1,5 @@
 #!/bin/bash
-# Muse Talk Bridge versi gratis untuk Muse pengguna.
+# Muse Talk Bridge untuk Muse pengguna.
 # Hanya check, post, dan members. Memakai Supabase pengguna sendiri.
 #
 # Buat ~/.muse-bridge/config dari bridge-config.example, lalu isi:
@@ -103,7 +103,7 @@ except Exception:
     abort("ERR: respons Supabase tidak valid; periksa SB_URL dan SB_KEY")
 
 if not isinstance(rows, list) or not rows:
-    abort("ERR: dokumen museBridge belum ada; buka web gratis sekali untuk inisialisasi")
+    abort("ERR: dokumen museBridge belum ada; buka web sekali untuk inisialisasi")
 
 try:
     doc = json.loads(rows[0]["value"])
