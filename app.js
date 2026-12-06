@@ -39,15 +39,39 @@ function loadConfig() {
   return null;
 }
 
-function setStatus(text) {
+let statusTimer = null;
+let errorTimer = null;
+
+function setStatus(text, timeout = 3500) {
+  clearTimeout(statusTimer);
+  statusTimer = null;
   statusBox.querySelector(".toast-message").textContent = text || "";
   statusBox.hidden = !text;
+  if (text && timeout > 0) {
+    statusTimer = setTimeout(() => {
+      statusTimer = null;
+      statusBox.querySelector(".toast-message").textContent = "";
+      statusBox.hidden = true;
+    }, timeout);
+  }
 }
 
-function setError(text) {
+function setError(text, timeout = 8000) {
+  clearTimeout(errorTimer);
+  errorTimer = null;
   errorBox.querySelector(".toast-message").textContent = text || "";
   errorBox.hidden = !text;
+  if (text && timeout > 0) {
+    errorTimer = setTimeout(() => {
+      errorTimer = null;
+      errorBox.querySelector(".toast-message").textContent = "";
+      errorBox.hidden = true;
+    }, timeout);
+  }
 }
+
+statusBox.querySelector(".toast-close").addEventListener("click", () => setStatus(""));
+errorBox.querySelector(".toast-close").addEventListener("click", () => setError(""));
 
 const THEME_KEY = "musetalk-bridge-theme";
 const sunIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
@@ -400,7 +424,7 @@ setupForm.addEventListener("submit", async (event) => {
   if (busy) return;
   busy = true;
   setError("");
-  setStatus("Menghubungkan ke Supabase kamu...");
+  setStatus("Menghubungkan ke Supabase kamu...", 0);
 
   try {
     config = {
@@ -429,7 +453,7 @@ sendForm.addEventListener("submit", async (event) => {
 
   busy = true;
   setError("");
-  setStatus("Mengirim pesan...");
+  setStatus("Mengirim pesan...", 0);
   const random = Math.floor(Math.random() * 0xffffff).toString(16).padStart(6, "0");
   const message = {
     id: 0,

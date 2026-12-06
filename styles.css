@@ -353,7 +353,14 @@ button:disabled, input:disabled { cursor: not-allowed; opacity: 0.45; }
 }
 .toast-item.toast-error { border-color: var(--status-danger-border); background: var(--status-danger-bg); color: var(--status-danger-fg); }
 .toast-item.toast-success { border-color: var(--status-ok-border); }
-.toast-message { font-size: 0.8125rem; line-height: 1.45; }
+.toast-message { flex: 1; min-width: 0; font-size: 0.8125rem; line-height: 1.45; }
+.toast-close {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; margin: -4px -4px -4px 0; padding: 0;
+  border: none; border-radius: 999px; background: transparent; color: inherit;
+  cursor: pointer; opacity: 0.72;
+}
+.toast-close:hover, .toast-close:focus-visible { opacity: 1; }
 .mobile-backdrop { display: none; }
 
 @media (max-width: 900px) {
