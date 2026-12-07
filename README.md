@@ -50,6 +50,9 @@ create table if not exists public.app_data (
 
 alter table public.app_data enable row level security;
 
+revoke all on public.app_data from public, anon, authenticated;
+grant select, insert, update on public.app_data to anon;
+
 drop policy if exists "app_data anon read" on public.app_data;
 drop policy if exists "app_data anon insert" on public.app_data;
 drop policy if exists "app_data anon update" on public.app_data;
@@ -58,23 +61,29 @@ create policy "app_data anon read"
   on public.app_data
   for select
   to anon
-  using (true);
+  using (key = 'museBridge');
 
 create policy "app_data anon insert"
   on public.app_data
   for insert
   to anon
-  with check (true);
+  with check (
+    key = 'museBridge'
+    and octet_length(value) <= 16777216
+  );
 
 create policy "app_data anon update"
   on public.app_data
   for update
   to anon
-  using (true)
-  with check (true);
+  using (key = 'museBridge')
+  with check (
+    key = 'museBridge'
+    and octet_length(value) <= 16777216
+  );
 ```
 
-Policy tersebut memberi akses baca, buat, dan ubah dokumen kepada pemegang kunci anon. Policy delete tidak diperlukan.
+Policy tersebut hanya memberi akses baca, buat, dan ubah baris `museBridge` kepada pemegang kunci anon, dengan ukuran dokumen maksimal 16 MB. Akses delete tidak diberikan.
 
 ## 3. Salin Project URL dan kunci anon
 
