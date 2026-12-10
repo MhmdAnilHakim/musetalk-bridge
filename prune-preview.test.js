@@ -6,7 +6,8 @@
 // diketahui dari ruangan).
 // Bagian 17–22 adalah uji D12 khusus hapus-semua (rencana final 709):
 // basis "all", gerbang arsip keras, pembantu race, catatan purge, kriteria
-// lulus uji race (eksplisit, syarat Muninn 720), dan statis UI + SQL RPC.
+// lulus uji race (eksplisit, syarat Muninn 720), dan statis UI + SQL RPC
+// (diperbarui 2026-12-10: jalur manual-only — RPC dicabut, SQL DEPRECATED).
 "use strict";
 const fs = require("fs");
 const path = require("path");
@@ -225,11 +226,20 @@ check("app.js: jalur tulis hapus-semua hanya 2 pemanggilan (executeDeleteAll + p
 check("app.js: tombol Hapus data (pembersihan sebagian) tetap tanpa handler; eksekusi hanya lewat #prune-execute-btn",
   !/pruneDeleteBtn\.addEventListener/.test(appJs) &&
   /pruneExecuteBtn\.addEventListener\("click", executeDeleteAll\)/.test(appJs));
-check("app.js: RPC purge dipanggil lewat endpoint PostgREST + tiket purgeAuth",
-  /PURGE_RPC_FUNCTION = "purge_room_attachments"/.test(appJs) &&
-  /\/rest\/v1\/rpc\//.test(appJs) &&
-  /purgeAuth/.test(appJs) &&
+check("app.js: TIDAK ada lagi RPC purge / tiket purgeAuth (manual-only)",
+  !/PURGE_RPC_FUNCTION/.test(appJs) &&
+  !/callPurgeRpc/.test(appJs) &&
+  !/\/rest\/v1\/rpc\//.test(appJs) &&
+  !/PURGE_TICKET_TTL_MS/.test(appJs) &&
+  !/docToUpdate\.purgeAuth/.test(appJs) &&
   /PURGE_CONFIRM_PHRASE = "HAPUS SEMUA"/.test(appJs));
+check("app.js: hasil eksekusi memakai manualAttachPaths + teks bersih manual",
+  /manualAttachPaths/.test(appJs) &&
+  /Dibersihkan MANUAL via dashboard/.test(appJs));
+check("app.js: TIDAK ada lagi status SEBAGIAN/GAGAL untuk lampiran di jalur hapus-semua",
+  !/SEBAGIAN — lampiran/.test(appJs) &&
+  !/Lampiran terhapus \(RPC\)/.test(appJs) &&
+  !/Penyebab gagal RPC/.test(appJs));
 check("prune.js: tidak ada fetch/POST penghapusan (hanya data pratinjau)",
   !/fetch\s*\(/.test(pruneJs) && !/postDoc|writeWithRetry/.test(pruneJs) &&
   !/\.delete\s*\(|\.remove\s*\(|method:\s*["']DELETE["']/.test(pruneJs));
@@ -289,6 +299,9 @@ check("'all' mode both -> 250 terdampak (semua pesan)", pv.affectedCount === 250
 check("'all' -> 0 dipertahankan", pv.keptCount === 0, "dapat " + pv.keptCount);
 check("'all' -> pesan terbaru (id 649) IKUT terdampak", pv.affectedMessages.some((m) => m.id === 649));
 check("'all' -> 2 lampiran terdampak", pv.affectedAttachCount === 2, "dapat " + pv.affectedAttachCount);
+check("'all' -> peringatan manual lampiran ada (delete-all-attachments-manual)", pv.warnings.some((w) => w.code === "delete-all-attachments-manual"));
+check("'all' -> peringatan attachments-included menyebut bersih manual via dashboard",
+  pv.warnings.some((w) => w.code === "attachments-included" && /manual via dashboard/i.test(w.text)));
 check("'all' -> deleteAll true", pv.deleteAll === true);
 check("'all' -> peringatan keras 'delete-all' ada", pv.warnings.some((w) => w.code === "delete-all"));
 check("'all' -> peringatan eksplisit pesan penting ada (3b)", pv.warnings.some((w) => w.code === "delete-all-important"));
@@ -354,32 +367,31 @@ check("verifyDeleteAllResult: semua id snapshot hilang -> ok", P.verifyDeleteAll
 const vrFail = P.verifyDeleteAllResult([{ id: 400 }, { id: 999 }], snap);
 check("verifyDeleteAllResult: 1 id snapshot tersisa -> tidak ok + remainingIds [400]", vrFail.ok === false && vrFail.remainingIds.length === 1 && vrFail.remainingIds[0] === 400, JSON.stringify(vrFail));
 
-console.log("== 20. Catatan purge (D8) ==");
+console.log("== 20. Catatan purge (D8) — manual-only ==");
 const logOk = P.buildPurgeLogText({
-  actor: "Mhmd", deletedMessageCount: 250, deletedAttachCount: 2, failedAttachPaths: [],
+  actor: "Mhmd", deletedMessageCount: 250, manualAttachPaths: [
+    "room/e7a2b608-8048-47d5-b530-615f88118d0f.jpg",
+    "room/aaaaaaaa-1111-2222-3333-444444444444.jpg"
+  ],
   seqBefore: 650, archiveChecksum: "b3ba961d", archiveName: "musetalk-bridge-arsip-hapus-semua-seq650.json",
-  rpcStatus: "ok", executedAt: "2026-12-10T12:30:00+07:00"
+  executedAt: "2026-12-10T12:30:00+07:00"
 });
 check("log sukses: menyebut pelaku + jumlah aktual + checksum + nama arsip",
   /Pelaku: Mhmd/.test(logOk) && /250 pesan/.test(logOk) && /b3ba961d/.test(logOk) && /arsip-hapus-semua-seq650/.test(logOk));
 check("log sukses: menyatakan pesan penting ikut terhapus (3b)", /pesan penting ikut terhapus/.test(logOk));
 check("log sukses: menyatakan pesan ditarik ikut terhapus (3a)", /sudah ditarik ikut terhapus/.test(logOk));
-check("log sukses: status lampiran 'semua lampiran terhapus'", /semua lampiran terhapus/.test(logOk));
+check("log sukses: menyebut bersih MANUAL via dashboard + daftar path lampiran",
+  /MANUAL via dashboard/.test(logOk) && /e7a2b608-8048-47d5-b530-615f88118d0f/.test(logOk) && /aaaaaaaa-1111-2222-3333-444444444444/.test(logOk));
+check("log sukses: TIDAK menyebut RPC / SEBAGIAN / GAGAL untuk lampiran",
+  !/RPC/.test(logOk) && !/SEBAGIAN/.test(logOk) && !/GAGAL/.test(logOk));
 check("log sukses: seq sebelum hapus + tidak direset", /Seq sebelum hapus: 650/.test(logOk) && /tidak direset/.test(logOk));
-const logPartial = P.buildPurgeLogText({
-  actor: "Mhmd", deletedMessageCount: 250, deletedAttachCount: 0,
-  failedAttachPaths: ["room/aaaaaaaa-1111-2222-3333-444444444444.jpg"],
+const logNoAttach = P.buildPurgeLogText({
+  actor: "Mhmd", deletedMessageCount: 250, manualAttachPaths: [],
   seqBefore: 650, archiveChecksum: "b3ba961d", archiveName: "arsip.json",
-  rpcStatus: "partial", executedAt: "2026-12-10T12:30:00+07:00"
+  executedAt: "2026-12-10T12:30:00+07:00"
 });
-check("log parsial: menyebut SEBAGIAN + file TIDAK terhapus", /SEBAGIAN/.test(logPartial) && /TIDAK terhapus/.test(logPartial) && /aaaaaaaa-1111-2222-3333-444444444444/.test(logPartial));
-const logFailed = P.buildPurgeLogText({
-  actor: "Mhmd", deletedMessageCount: 250, deletedAttachCount: 0,
-  failedAttachPaths: ["room/aaaaaaaa-1111-2222-3333-444444444444.jpg"],
-  seqBefore: 650, archiveChecksum: "b3ba961d", archiveName: "arsip.json",
-  rpcStatus: "failed", rpcError: "RPC purge tidak ditemukan (404)", executedAt: "2026-12-10T12:30:00+07:00"
-});
-check("log gagal RPC: menyebut GAGAL + penyebabnya", /GAGAL/.test(logFailed) && /RPC purge tidak ditemukan/.test(logFailed));
+check("log tanpa lampiran: menyatakan tidak ada lampiran yang perlu dibersihkan",
+  /tidak ada lampiran yang perlu dibersihkan/.test(logNoAttach));
 
 console.log("== 21. Kriteria lulus uji race D12 (EKSPLISIT — syarat Muninn 720) ==");
 // Kriteria lulus uji race (ditulis eksplisit di sini, bukan tersirat):
@@ -425,33 +437,36 @@ check("index.html: catatan eksplisit hapus-semua ada (pesan penting ikut terhapu
   /id="prune-deleteall-note"/.test(html) && /Pesan penting ikut terhapus/.test(html));
 check("index.html: tombol Hapus data (pembersihan sebagian) tetap disabled + berlabel belum diaktifkan",
   /id="prune-delete-btn"[^>]*disabled/.test(html) && /Hapus data \(belum diaktifkan\)/.test(html));
-check("app.js: executeDeleteAll + callPurgeRpc + postPurgeLog terdefinisi",
-  /async function executeDeleteAll\(\)/.test(appJs) && /async function callPurgeRpc\(/.test(appJs) &&
-  /async function postPurgeLog\(/.test(appJs));
+check("app.js: executeDeleteAll + postPurgeLog terdefinisi; callPurgeRpc TIDAK ada (manual-only)",
+  /async function executeDeleteAll\(\)/.test(appJs) &&
+  /async function postPurgeLog\(/.test(appJs) &&
+  !/async function callPurgeRpc\(/.test(appJs));
 check("app.js: eksekusi memeriksa ulang arsip + seq sebelum tulis",
   /verifyArchive\(archiveNow, prunePreview\)/.test(appJs) &&
   /assertDeleteAllFresh\(/.test(appJs) &&
   /applyDeleteAllMessages\(/.test(appJs));
-check("app.js: kegagalan RPC dilaporkan sebagai parsial, bukan sukses",
-  /rpcStatus = "failed"/.test(appJs) && /SEBAGIAN/.test(appJs));
+check("app.js: hasil sukses selalu ok=true + manualAttachPaths (tanpa rpcStatus)",
+  /ok: true,\s*deletedMessageCount,\s*manualAttachPaths/.test(appJs) &&
+  !/rpcStatus/.test(appJs));
 check("prune.js: fungsi baru diekspor (checksum, verify, apply, fresh, log)",
   /archiveChecksum/.test(pruneJs) && /verifyArchive/.test(pruneJs) &&
   /applyDeleteAllMessages/.test(pruneJs) && /assertDeleteAllFresh/.test(pruneJs) &&
   /verifyDeleteAllResult/.test(pruneJs) && /buildPurgeLogText/.test(pruneJs));
-check("SQL RPC: fungsi purge_room_attachments, security definer, grant anon",
+check("SQL RPC: header DEPRECATED jelas + menyebut 42501 + manual via dashboard",
+  /DEPRECATED/.test(sql) && /JANGAN DI-DEPLOY/.test(sql) &&
+  /42501/.test(sql) && /Direct deletion from storage tables/.test(sql) &&
+  /MANUAL-ONLY|manual via dashboard/i.test(sql));
+check("SQL RPC: isi fungsi asli dipertahankan sebagai jejak audit (tidak dihapus)",
   /create or replace function public\.purge_room_attachments/.test(sql) &&
-  /security definer/.test(sql) &&
-  /grant execute on function public\.purge_room_attachments\(text, text, text\[\]\) to anon/.test(sql));
-check("SQL RPC: memeriksa tiket (purgeAuth + nonce) dan Owner di dokumen",
-  /purgeAuth/.test(sql) && /nonce/.test(sql) && /role.*Owner/.test(sql) &&
-  /10 minutes/.test(sql));
-check("SQL RPC: validasi path room/<uuid>.<ext> + allowlist + tidak hapus yang masih dirujuk",
-  /room\/\[0-9a-fA-F\]/.test(sql) && /bucket_id = 'room-files'/.test(sql) &&
-  /skipped_referenced/.test(sql) && /storage\.objects/.test(sql));
+  /security definer/.test(sql));
 check("SQL RPC: TIDAK ada policy DELETE anon yang luas",
   !/create policy/i.test(sql) && !/delete.*policy/i.test(sql));
 check("SQL RPC: tidak ada kunci/token apa pun di file",
   !/prsa_|eyJ[A-Za-z0-9]|service_role/i.test(sql));
+check("index.html: TIDAK ada lagi rujukan RPC purge / tiket di UI",
+  !/RPC purge/i.test(html) && !/purgeAuth/i.test(html) && !/tiket/i.test(html));
+check("index.html: UI menyebut bersih manual via dashboard",
+  /dibersihkan manual via dashboard/i.test(html));
 
 console.log("\n" + passed + " lulus, " + failed + " gagal");
 process.exit(failed === 0 ? 0 : 1);
