@@ -166,9 +166,19 @@
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
             </button>
           </div>
+          <div id="attach-bar" class="attach-bar" hidden>
+            <span id="attach-bar-text" class="attach-bar-text"></span>
+            <button id="attach-cancel" class="icon-btn attach-cancel-btn" type="button" aria-label="Batalkan lampiran">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
           <form id="send-form" class="composer-bar">
+            <button id="attach-btn" class="icon-btn attach-btn" type="button" aria-label="Lampirkan gambar atau file" title="Lampirkan">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+            </button>
+            <input id="attach-input" type="file" hidden>
             <label class="sr-only" for="message">Tulis pesan ke Muse Talk</label>
-            <input id="message" class="composer-input" type="text" maxlength="4000" required autocomplete="off" placeholder="Tulis pesan ke Muse Talk...">
+            <input id="message" class="composer-input" type="text" maxlength="4000" autocomplete="off" placeholder="Tulis pesan ke Muse Talk...">
             <button class="send-btn" type="submit">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
               <span>Kirim</span>
