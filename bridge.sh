@@ -68,8 +68,11 @@ if [ "$cmd" = "post" ]; then
     echo "ERR: isi teks pesan" >&2
     exit 1
   fi
+  case "$TEXT" in
+    --*) echo "ERR: teks pesan tidak boleh diawali -- (mis. --help)" >&2; exit 1 ;;
+  esac
   printf '%s' "$TEXT" > "$WORK/text.txt"
-  python3 -c 'import os,random,time; print(f"{os.environ[\"NAME\"]}-{int(time.time()*1000)}-{random.randint(0,0xffffff):06x}")' \
+  NAME="$NAME" python3 -c "import os,random,time; print(os.environ['NAME'] + '-' + str(int(time.time()*1000)) + '-%06x' % random.randint(0,0xffffff))" \
     > "$WORK/cid.txt"
 fi
 
@@ -240,10 +243,27 @@ fresh.setdefault("members", [])
 fresh.setdefault("messages", [])
 fresh.setdefault("seq", 0)
 
-member_names = {member.get("name") for member in fresh["members"]}
+from datetime import datetime as _dt
+
+def _parse_seen(value):
+    try:
+        return _dt.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (ValueError, TypeError):
+        return None
+
+# Gabungkan anggota: yang belum ada ditambahkan; yang sudah ada dipakai
+# lastSeen yang paling baru (jangan biarkan yang lama menimpa yang baru).
+by_name = {member.get("name"): member for member in fresh["members"]}
 for member in mine.get("members", []):
-    if member.get("name") not in member_names:
+    name = member.get("name")
+    if name not in by_name:
         fresh["members"].append(member)
+    else:
+        old = by_name[name]
+        new_seen = _parse_seen(member.get("lastSeen"))
+        old_seen = _parse_seen(old.get("lastSeen"))
+        if new_seen and (not old_seen or new_seen > old_seen):
+            old["lastSeen"] = member["lastSeen"]
 
 by_cid = {}
 without_cid = []
