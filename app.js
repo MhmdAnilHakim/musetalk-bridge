@@ -112,16 +112,22 @@ const ATTACH_SIGN_PREFIX = "/storage/v1/object/sign/room-files/room/";
 
 // Hapus semua (D1–D12): mode "Hapus semua tanpa pengecualian" (basis "all").
 // - Frasa konfirmasi langkah 2 (harus diketik persis).
-// - RPC purge lampiran: fungsi Postgres `purge_room_attachments` (lihat
-//   rpc-purge-attachments.sql). BELUM ter-deploy = panggilan gagal dan
-//   eksekusi melaporkan kegagalan parsial; JANGAN klaim lampiran terhapus.
-// - Tiket purge satu-kali (purgeAuth) ditulis bersamaan dengan penghapusan
-//   pesan; RPC memeriksa tiket + Owner di dokumen ruangan. Batasnya jujur:
-//   anon key bersifat public-ish, jadi ini pengaman terhadap kecelakaan /
-//   penyalahgunaan kasual, bukan bukti kriptografis kepemilikan.
-const PURGE_RPC_FUNCTION = "purge_room_attachments";
+// - Lampiran MANUAL-ONLY (keputusan Mhmd 2026-12-10 14:19 WIB): file di
+//   bucket TIDAK dihapus otomatis. Dulu ada RPC purge
+//   `purge_room_attachments` (lihat rpc-purge-attachments.sql) — DICABUT
+//   karena TIDAK BISA bekerja: Supabase memblokir DELETE langsung dari
+//   storage.objects via SQL (error 42501 "Direct deletion from storage
+//   tables is not allowed. Use the Storage API instead."), bahkan via
+//   fungsi SECURITY DEFINER sebagai postgres. Terbukti uji live ruangan
+//   uji 2026-12-10: 326/326 pesan terhapus, 0/4 lampiran terpurge.
+//   Sesudah hapus-semua, Owner membersihkan file bucket MANUAL lewat
+//   dashboard (Storage → room-files). Tidak ada lagi panggilan RPC dan
+//   tidak ada lagi tiket purgeAuth; hasil "berhasil" = pesan terhapus +
+//   daftar file yang perlu dibersihkan manual.
+// - Batasnya jujur: pemeriksaan Owner di aplikasi web hanya sisi klien
+//   (nama yang diisi sendiri saat login); anon key bersifat public-ish,
+//   jadi konfirmasi 2 langkah adalah mitigasi, bukan bukti kriptografis.
 const PURGE_CONFIRM_PHRASE = "HAPUS SEMUA";
-const PURGE_TICKET_TTL_MS = 10 * 60 * 1000; // tiket hidup 10 menit
 
 let pendingAttachment = null;
 const signedUrlCache = new Map();
@@ -497,6 +503,13 @@ async function readError(response) {
   }
 
   if (response.status === 401 || response.status === 403) {
+    // JANGAN sembunyikan detail server: PostgREST memetakan error
+    // Postgres 42501 (insufficient_privilege — mis. blokir DELETE
+    // storage.objects) menjadi HTTP 401, jadi "kunci ditolak" belum tentu
+    // berarti kuncinya salah. Tampilkan detail server bila ada.
+    if (detail) {
+      return `Server Supabase menolak permintaan (HTTP ${response.status}): ${detail} — bila ini soal kunci, salin ulang kunci anon dari Project Settings > API.`;
+    }
     return "Kunci anon ditolak server. Salin ulang kunci anon dari Project Settings > API.";
   }
   if (response.status === 404 || /app_data|relation|PGRST205/i.test(detail)) {
@@ -1241,8 +1254,9 @@ async function maybeTouchLastSeen(doc) {
 // Mode "Hapus semua tanpa pengecualian" (basis "all") PUNYA jalur eksekusi:
 //   pratinjau basis "all" -> unduh + verifikasi arsip (gerbang keras) ->
 //   konfirmasi 2 langkah (centang arsip + ketik "HAPUS SEMUA") ->
-//   executeDeleteAll(): hapus pesan via jalur tulis (dengan tiket
-//   purgeAuth) -> purge lampiran via RPC -> posting catatan purge N+1.
+//   executeDeleteAll(): hapus pesan via jalur tulis -> posting catatan
+//   purge N+1 (berisi daftar file yang perlu dibersihkan MANUAL via
+//   dashboard). TIDAK ada purge lampiran otomatis (RPC dicabut 2026-12-10).
 // Tombol eksekusi hanya aktif bila SEMUA gerbang lolos (Owner + pratinjau
 // tidak kedaluwarsa + arsip terverifikasi + centang arsip + frasa tepat).
 let prunePreview = null;
@@ -1361,7 +1375,7 @@ function renderPruneResults(preview) {
     pruneSummary.append(
       pruneSummaryRow("Pesan ditarik ikut terhapus", `${preview.deletedIncludedCount} pesan (keputusan 3a)`),
       pruneSummaryRow("Pesan penting", "Ikut terhapus — dinyatakan eksplisit di konfirmasi (keputusan 3b)"),
-      pruneSummaryRow("Penghapusan lampiran", "Via RPC purge, fungsi server terbatas (keputusan 6)")
+      pruneSummaryRow("Penghapusan lampiran", "Manual via dashboard sesudah hapus-semua (keputusan 6 — manual-only; daftar file ada di arsip)")
     );
   }
 
@@ -1606,7 +1620,7 @@ function renderPruneConfirmImpact() {
     pruneSummaryRow("Yang akan terhapus", `${prunePreview.affectedCount} pesan (semua, tanpa pengecualian)`),
     pruneSummaryRow("Termasuk pesan ditarik", `${prunePreview.deletedIncludedCount} pesan (keputusan 3a)`),
     pruneSummaryRow("Pesan penting", "Ikut terhapus (keputusan 3b)"),
-    pruneSummaryRow("Lampiran", `${prunePreview.affectedAttachCount} file (${formatBytes(prunePreview.freedAttachBytes)}) — via RPC purge`),
+    pruneSummaryRow("Lampiran", `${prunePreview.affectedAttachCount} file (${formatBytes(prunePreview.freedAttachBytes)}) — dibersihkan manual via dashboard sesudah hapus-semua`),
     pruneSummaryRow("Arsip", pruneArchiveState && pruneArchiveState.verified
       ? `Terverifikasi (${pruneArchiveState.name}, checksum ${pruneArchiveState.checksum})`
       : "Belum terverifikasi — unduh arsip dulu"),
@@ -1631,28 +1645,6 @@ function updatePruneConfirmUI() {
     pruneConfirmStep !== 2 || !phraseOk;
 }
 
-// Panggil RPC purge lampiran (POST /rest/v1/rpc/purge_room_attachments).
-// Gagal (fungsi belum ter-deploy, tiket tidak cocok, jaringan) -> throw;
-// pemanggil WAJIB melaporkannya sebagai kegagalan parsial, bukan sukses.
-async function callPurgeRpc({ actor, nonce, paths }) {
-  let response;
-  try {
-    response = await fetch(`${config.url}/rest/v1/rpc/${PURGE_RPC_FUNCTION}`, {
-      method: "POST",
-      headers: headers(),
-      body: JSON.stringify({ p_actor: actor, p_nonce: nonce, p_paths: paths })
-    });
-  } catch (_) {
-    throw new Error("Server Supabase tidak terjangkau saat memanggil RPC purge.");
-  }
-  if (!response.ok) throw new Error(await readError(response));
-  const body = await response.json();
-  if (!body || typeof body !== "object") {
-    throw new Error("RPC purge mengembalikan jawaban yang tidak dikenali.");
-  }
-  return body;
-}
-
 // Posting catatan purge sebagai pesan ruangan SETELAH penghapusan,
 // sehingga menjadi pesan pertama sesudah pembersihan (N+1, jumlah aktual)
 // dan tidak ikut terhapus (keputusan 9).
@@ -1671,6 +1663,12 @@ async function postPurgeLog(logText) {
   return writeWithRetry({ message });
 }
 
+// Hasil eksekusi hapus-semua (manual-only untuk lampiran): "berhasil" =
+// pesan terhapus + catatan purge terposting. Lampiran TIDAK dihapus
+// otomatis — hasilnya selalu mencantumkan daftar file yang perlu
+// dibersihkan MANUAL via dashboard (Storage -> room-files). Tidak ada
+// lagi status "SEBAGIAN / GAGAL" untuk lampiran: tidak ada RPC yang bisa
+// gagal (keputusan Mhmd 2026-12-10 14:19 WIB).
 function showPruneExecuteResult(result) {
   pruneExecuteResult.hidden = false;
   pruneExecuteResult.replaceChildren();
@@ -1680,42 +1678,41 @@ function showPruneExecuteResult(result) {
   title.className = "prune-sub-title";
   title.textContent = result.ok
     ? "Hapus semua selesai."
-    : "Hapus semua selesai SEBAGIAN / GAGAL — baca detailnya di bawah.";
+    : "Hapus semua GAGAL — baca detailnya di bawah.";
   pruneExecuteResult.append(title);
+  const manualPaths = result.manualAttachPaths || [];
   const rows = [
     ["Pesan terhapus", `${result.deletedMessageCount || 0} pesan`],
-    ["Lampiran terhapus (RPC)", `${result.deletedAttachCount || 0} file`],
-    ["Status lampiran", result.rpcStatus === "ok" ? "Semua lampiran terhapus."
-      : result.rpcStatus === "none" ? "Tidak ada lampiran yang perlu dihapus."
-      : result.rpcStatus === "partial" ? "SEBAGIAN — ada file yang TIDAK terhapus (lihat catatan ruangan)."
-      : result.rpcStatus === "failed" ? "GAGAL — lampiran TIDAK terhapus. Bersihkan manual lewat dashboard."
-      : String(result.rpcStatus || "-")],
+    ["Lampiran di dokumen", `${manualPaths.length} file ikut terhapus bersama pesannya`],
+    ["File di bucket", manualPaths.length === 0
+      ? "Tidak ada lampiran yang perlu dibersihkan."
+      : "Dibersihkan MANUAL via dashboard (Storage → room-files) — lihat daftar di bawah."],
     ["Catatan purge di ruangan", result.logPosted ? "Terkirim (pesan pertama sesudah pembersihan)." : "GAGAL terkirim — catat manual jumlah di atas."]
   ];
-  if (result.rpcError) rows.push(["Penyebab gagal RPC", result.rpcError]);
   if (result.error) rows.push(["Kesalahan", result.error]);
-  if (result.failedAttachPaths && result.failedAttachPaths.length > 0) {
-    rows.push(["File yang TIDAK terhapus", result.failedAttachPaths.slice(0, 5).join(", ") +
-      (result.failedAttachPaths.length > 5 ? ` (+${result.failedAttachPaths.length - 5} lagi)` : "")]);
+  if (manualPaths.length > 0) {
+    rows.push(["File yang perlu dibersihkan manual", manualPaths.slice(0, 5).join(", ") +
+      (manualPaths.length > 5 ? ` (+${manualPaths.length - 5} lagi)` : "")]);
   }
   for (const [label, value] of rows) {
     pruneExecuteResult.append(pruneSummaryRow(label, value));
   }
 }
 
-// Eksekusi hapus-semua. Urutan gerbang (rencana final 709):
+// Eksekusi hapus-semua (manual-only untuk lampiran — RPC dicabut
+// 2026-12-10). Urutan gerbang (rencana final 709):
 //   1. Owner + pratinjau "all" + tidak kedaluwarsa + arsip terverifikasi
 //      + centang arsip + frasa tepat (semua diperiksa ulang di sini,
 //      bukan hanya di UI — tombol bisa saja dipaksa aktif dari konsol).
 //   2. Verifikasi arsip ulang tepat sebelum eksekusi (checksum harus sama
 //      dengan yang diunduh).
 //   3. Hapus pesan via jalur tulis: apply() memeriksa ulang seq
-//      (D9 — seq berubah = lempar = tulis dibatalkan) dan menulis tiket
-//      purgeAuth bersamaan; verify() memastikan 0 id snapshot tersisa.
-//      seq TIDAK direset; anggota dan nama ruangan tidak disentuh.
-//   4. Purge lampiran via RPC (bila ada). Gagal -> kegagalan PARSIAL:
-//      pesan sudah terhapus, lampiran TIDAK terhapus — dilaporkan apa adanya.
-//   5. Posting catatan purge (N+1). Gagal posting tidak membatalkan
+//      (D9 — seq berubah = lempar = tulis dibatalkan); verify()
+//      memastikan 0 id snapshot tersisa. seq TIDAK direset; anggota dan
+//      nama ruangan tidak disentuh. TIDAK ada lagi penulisan tiket
+//      purgeAuth (tiket hanya untuk RPC yang sudah dicabut).
+//   4. Posting catatan purge (N+1) berisi daftar file yang perlu
+//      dibersihkan MANUAL via dashboard. Gagal posting tidak membatalkan
 //      penghapusan, tapi dilaporkan di hasil.
 async function executeDeleteAll() {
   if (pruneExecuting || busy) return;
@@ -1743,17 +1740,7 @@ async function executeDeleteAll() {
   const snapshotIds = new Set(prunePreview.affectedIds);
   const attachPaths = prunePreview.affectedAttachments
     .map((a) => a.path).filter(Boolean);
-  const ticket = {
-    actor: config.name,
-    nonce: randomUuid(),
-    createdAt: new Date().toISOString()
-  };
   let deletedMessageCount = 0;
-  let rpcStatus = "none";
-  let rpcDeleted = [];
-  let rpcSkippedReferenced = [];
-  let rpcFailedPaths = [];
-  let rpcError = "";
   let logPosted = false;
 
   try {
@@ -1772,13 +1759,6 @@ async function executeDeleteAll() {
         const fresh = PrunePreview.assertDeleteAllFresh(
           prunePreview.seqAtPreview, docToUpdate.seq);
         if (!fresh.ok) throw new Error(fresh.reason);
-        // Tiket purge satu-kali (10 menit): RPC memeriksanya sebelum
-        // menghapus file bucket. Ditulis bersamaan dengan penghapusan pesan.
-        docToUpdate.purgeAuth = {
-          actor: ticket.actor,
-          nonce: ticket.nonce,
-          createdAt: ticket.createdAt
-        };
         const result = PrunePreview.applyDeleteAllMessages(
           docToUpdate.messages, snapshotIds);
         docToUpdate.messages = result.remaining;
@@ -1791,39 +1771,15 @@ async function executeDeleteAll() {
     deletedMessageCount = prunePreview.affectedCount;
     render(docAfterDelete);
 
-    // Purge lampiran via RPC — hanya bila ada lampiran.
-    if (attachPaths.length > 0) {
-      try {
-        const rpc = await callPurgeRpc({
-          actor: ticket.actor, nonce: ticket.nonce, paths: attachPaths
-        });
-        rpcDeleted = Array.isArray(rpc.deleted) ? rpc.deleted : [];
-        rpcSkippedReferenced = Array.isArray(rpc.skipped_referenced)
-          ? rpc.skipped_referenced : [];
-        const deletedSet = new Set(rpcDeleted);
-        rpcFailedPaths = attachPaths.filter((p) =>
-          !deletedSet.has(p) && rpcSkippedReferenced.indexOf(p) === -1);
-        rpcStatus = rpcFailedPaths.length === 0 && rpcSkippedReferenced.length === 0
-          ? "ok" : "partial";
-      } catch (error) {
-        rpcStatus = "failed";
-        rpcError = error.message || String(error);
-        rpcFailedPaths = attachPaths.slice();
-      }
-    }
-
-    // Catatan purge sebagai pesan ruangan pasca-hapus (N+1, keputusan 9).
+    // Catatan purge mencantumkan daftar file yang perlu dibersihkan
+    // MANUAL via dashboard (tidak ada purge otomatis — RPC dicabut).
     const logText = PrunePreview.buildPurgeLogText({
       actor: config.name,
       deletedMessageCount,
-      deletedAttachCount: rpcDeleted.length,
-      failedAttachPaths: rpcFailedPaths,
-      skippedReferencedPaths: rpcSkippedReferenced,
+      manualAttachPaths: attachPaths,
       seqBefore,
       archiveChecksum: pruneArchiveState.checksum,
       archiveName: pruneArchiveState.name,
-      rpcStatus,
-      rpcError,
       executedAt: new Date().toISOString()
     });
     try {
@@ -1835,19 +1791,13 @@ async function executeDeleteAll() {
       setError("Pesan terhapus, tetapi catatan purge gagal terkirim: " + error.message);
     }
 
-    const ok = rpcStatus === "ok" || rpcStatus === "none";
     showPruneExecuteResult({
-      ok,
+      ok: true,
       deletedMessageCount,
-      deletedAttachCount: rpcDeleted.length,
-      failedAttachPaths: rpcFailedPaths,
-      rpcStatus,
-      rpcError,
+      manualAttachPaths: attachPaths,
       logPosted
     });
-    setStatus(ok
-      ? "Hapus semua selesai."
-      : "Hapus semua selesai SEBAGIAN — lampiran tidak (sepenuhnya) terhapus. Baca detailnya.");
+    setStatus("Hapus semua selesai.");
     pruneConfirmStep = 0;
     pruneConfirmStep2.hidden = true;
   } catch (error) {
@@ -1856,10 +1806,9 @@ async function executeDeleteAll() {
     showPruneExecuteResult({
       ok: false,
       deletedMessageCount,
-      deletedAttachCount: rpcDeleted.length,
-      failedAttachPaths: rpcFailedPaths,
-      rpcStatus,
-      rpcError,
+      // Daftar manual hanya bila pesan sempat terhapus; bila gerbang
+      // gagal sebelum tulis apa pun, lampiran belum jadi yatim.
+      manualAttachPaths: deletedMessageCount > 0 ? attachPaths : [],
       logPosted,
       error: error.message
     });
