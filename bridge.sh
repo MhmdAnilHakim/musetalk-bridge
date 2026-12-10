@@ -24,12 +24,13 @@ fi
 usage() {
   echo "pakai: bridge.sh check"
   echo "       bridge.sh post semua <teks>"
+  echo "       bridge.sh attach <file> [caption]"
   echo "       bridge.sh members"
 }
 
 cmd="${1:-}"
 case "$cmd" in
-  check|post|members) ;;
+  check|post|members|attach) ;;
   *) usage; exit 1 ;;
 esac
 shift || true
@@ -76,6 +77,99 @@ if [ "$cmd" = "post" ]; then
     > "$WORK/cid.txt"
 fi
 
+# Subcommand attach: unggah file ke Storage (bucket privat room-files),
+# buat signed URL berumur pendek, lalu kirim sebagai pesan lampiran lewat
+# alur post yang sama (cmd diubah menjadi post di akhir blok ini).
+# Unggah + signed URL hanya dilakukan sekali, di luar loop retry.
+if [ "$cmd" = "attach" ]; then
+  FILE="${1:-}"
+  shift || true
+  CAPTION="$*"
+  if [ -z "$FILE" ]; then
+    echo "ERR: isi path file" >&2
+    exit 1
+  fi
+  if [ ! -f "$FILE" ]; then
+    echo "ERR: file tidak ditemukan: $FILE" >&2
+    exit 1
+  fi
+  case "$CAPTION" in
+    --*) echo "ERR: caption tidak boleh diawali -- (mis. --help)" >&2; exit 1 ;;
+  esac
+  SIZE="$(stat -c%s "$FILE" 2>/dev/null || wc -c < "$FILE")"
+  if [ "$SIZE" -gt 10485760 ]; then
+    echo "ERR: file terlalu besar (maks. 10 MB)" >&2
+    exit 1
+  fi
+  EXT="$(printf '%s' "${FILE##*.}" | tr '[:upper:]' '[:lower:]')"
+  case "$EXT" in
+    jpg|jpeg|png|gif|webp|mp4|webm|mov|mp3|wav|ogg|pdf|txt|md|zip|doc|docx|xls|xlsx|ppt|pptx|html|htm|svg|js|mjs|exe|bat|sh|apk|msi|scr|com|jar|dll|ps1) ;;
+    *) echo "ERR: tipe file tidak diizinkan: .$EXT" >&2; exit 1 ;;
+  esac
+  # Tipe berbahaya selalu diunggah sebagai application/octet-stream supaya
+  # server tidak pernah menyajikannya sebagai text/html atau tipe yang bisa
+  # dieksekusi browser (syarat 4 Muninn).
+  case "$EXT" in
+    html|htm|svg|js|mjs|exe|bat|sh|apk|msi|scr|com|jar|dll|ps1) CONTENT_TYPE="application/octet-stream" ;;
+    jpg|jpeg) CONTENT_TYPE="image/jpeg" ;;
+    png) CONTENT_TYPE="image/png" ;;
+    gif) CONTENT_TYPE="image/gif" ;;
+    webp) CONTENT_TYPE="image/webp" ;;
+    *) CONTENT_TYPE="$(file --mime-type -b "$FILE" 2>/dev/null || printf 'application/octet-stream')" ;;
+  esac
+  UUID="$(python3 -c "import uuid; print(uuid.uuid4())")"
+  OBJECT_PATH="room/${UUID}.${EXT}"
+  HTTP_CODE="$(curl -sS --http1.1 -o "$WORK/upload.json" -w "%{http_code}" -X POST \
+    "$SB_URL/storage/v1/object/room-files/$OBJECT_PATH" \
+    -H "apikey: $SB_KEY" -H "Authorization: Bearer $SB_KEY" \
+    -H "Content-Type: $CONTENT_TYPE" --data-binary "@$FILE")"
+  case "$HTTP_CODE" in
+    2*) ;;
+    *) echo "ERR: unggah gagal (HTTP $HTTP_CODE)" >&2; exit 1 ;;
+  esac
+  curl -sS --http1.1 -X POST \
+    "$SB_URL/storage/v1/object/sign/room-files/$OBJECT_PATH" \
+    -H "apikey: $SB_KEY" -H "Authorization: Bearer $SB_KEY" \
+    -H "Content-Type: application/json" \
+    --data '{"expiresIn":3600}' -o "$WORK/sign.json"
+  SB_URL="$SB_URL" FILE="$FILE" EXT="$EXT" OBJECT_PATH="$OBJECT_PATH" \
+  SIZE="$SIZE" CONTENT_TYPE="$CONTENT_TYPE" CAPTION="$CAPTION" NAME="$NAME" WORK="$WORK" python3 <<'PYEOF'
+import json
+import os
+import random
+import time
+import urllib.parse
+
+work = os.environ["WORK"]
+with open(os.path.join(work, "sign.json"), encoding="utf-8") as handle:
+    sign = json.load(handle)
+signed_path = sign.get("signedURL", "")
+if not signed_path:
+    raise SystemExit("ERR: server tidak mengembalikan signed URL")
+url = os.environ["SB_URL"].rstrip("/") + "/storage/v1" + signed_path
+ext = os.environ["EXT"]
+is_image = ext in ("jpg", "jpeg", "png", "gif", "webp")
+if not is_image:
+    # Paksa unduh: server merespons dengan Content-Disposition: attachment.
+    url += "&download=" + urllib.parse.quote(os.path.basename(os.environ["FILE"]))
+attach = {
+    "type": "image" if is_image else "file",
+    "url": url,
+    "path": os.environ["OBJECT_PATH"],
+    "name": os.path.basename(os.environ["FILE"]),
+    "size": int(os.environ["SIZE"]),
+    "mime": os.environ["CONTENT_TYPE"],
+}
+with open(os.path.join(work, "attach.json"), "w", encoding="utf-8") as handle:
+    json.dump(attach, handle)
+with open(os.path.join(work, "text.txt"), "w", encoding="utf-8") as handle:
+    handle.write(os.environ["CAPTION"])
+with open(os.path.join(work, "cid.txt"), "w", encoding="utf-8") as handle:
+    handle.write(os.environ["NAME"] + "-" + str(int(time.time() * 1000)) + "-%06x" % random.randint(0, 0xFFFFFF))
+PYEOF
+  cmd="post"
+fi
+
 attempt=1
 while [ "$attempt" -le 5 ]; do
   api_get > "$WORK/raw.json"
@@ -98,6 +192,17 @@ def abort(message):
     with open(path("abort"), "w", encoding="utf-8") as handle:
         handle.write(message)
     sys.exit(0)
+
+def format_attach_size(size):
+    try:
+        n = int(size)
+    except (TypeError, ValueError):
+        return ""
+    if n < 1024:
+        return f"{n} B"
+    if n < 1024 * 1024:
+        return f"{round(n / 1024)} KB"
+    return f"{n / (1024 * 1024):.1f} MB".replace(".", ",")
 
 try:
     with open(path("raw.json"), encoding="utf-8") as handle:
@@ -150,7 +255,17 @@ elif cmd == "check":
             and message.get("from") != name
         ):
             new_cursor = max(new_cursor, message_id)
-            text = "[pesan ditarik]" if message.get("deleted") else message.get("text", "")
+            if message.get("deleted"):
+                text = "[pesan ditarik]"
+            else:
+                text = message.get("text", "")
+                attach = message.get("attach") or {}
+                if attach:
+                    label = "gambar" if attach.get("type") == "image" else "file"
+                    size = attach.get("size")
+                    size_text = f" ({format_attach_size(size)})" if size else ""
+                    info = f'[{label}: {attach.get("name", "lampiran")}{size_text} — {attach.get("path", "")}]'
+                    text = f"{text} {info}".strip() if text else info
             out.append(f'[{message_id}] {message.get("from", "")} -> {message.get("to", "")}: {text}')
     state["cursor"] = new_cursor
     with open(os.environ["STATE"], "w", encoding="utf-8") as handle:
@@ -184,6 +299,12 @@ elif cmd == "post":
             "ts": now,
             "cid": cid,
         }
+        # Lampiran (subcommand attach): attach.json dibuat sekali di bash
+        # sebelum loop retry; pesan yang sama dipakai ulang tiap retry.
+        attach_path = path("attach.json")
+        if os.path.exists(attach_path):
+            with open(attach_path, encoding="utf-8") as handle:
+                message["attach"] = json.load(handle)
         doc["seq"] = next_id
         doc["messages"].append(message)
 
@@ -209,8 +330,11 @@ elif cmd == "post":
         json.dump([{"key": "museBridge", "value": json.dumps(doc)}], handle)
     with open(path("verify-cid.txt"), "w", encoding="utf-8") as handle:
         handle.write(cid)
+    out_line = f'terkirim [{message["id"]}] -> semua'
+    if message.get("attach"):
+        out_line += f' [lampiran: {message["attach"].get("name", "")}]'
     with open(path("out.txt"), "w", encoding="utf-8") as handle:
-        handle.write(f'terkirim [{message["id"]}] -> semua')
+        handle.write(out_line)
 PYEOF
 
   if [ -f "$WORK/abort" ]; then
