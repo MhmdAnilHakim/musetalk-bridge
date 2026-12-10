@@ -3,8 +3,8 @@
 // Dipakai oleh app.js (browser, lewat window.PrunePreview) dan oleh
 // prune-preview.test.js (Node, lewat require). Tidak ada kode di sini yang
 // menghapus apa pun: semua fungsi hanya MENGHITUNG / MEMVERIFIKASI /
-// MEMBANGUN DATA untuk jalur hapus. Eksekusi hapus sendiri (tulis dokumen,
-// panggil RPC) ada di app.js, bukan di sini.
+// MEMBANGUN DATA untuk jalur hapus. Eksekusi hapus sendiri (tulis dokumen)
+// ada di app.js, bukan di sini.
 //
 // Pola panel mengikuti Chrome "Hapus data penjelajahan" (keputusan Mhmd,
 // ruangan 651/654): dropdown "Rentang waktu" di atas, daftar centang
@@ -25,7 +25,14 @@
 //  - 3a: pesan berstatus deleted IKUT terhapus.
 //  - 3b: pesan penting IKUT terhapus; konfirmasi wajib menyatakan ini
 //    eksplisit (tidak ada field penanda di dokumen — penanda "belum aktif").
-//  - 6: lampiran ikut dihapus lewat RPC purge (fungsi server terbatas).
+//  - 6: lampiran dibersihkan MANUAL via dashboard sesudah hapus-semua
+//    (keputusan Mhmd 2026-12-10 14:19 WIB). Dulu direncanakan lewat RPC
+//    purge (fungsi server terbatas) — DICABUT karena TIDAK BISA bekerja:
+//    Supabase memblokir DELETE langsung dari storage.objects via SQL
+//    (error 42501), bahkan via fungsi SECURITY DEFINER sebagai postgres.
+//    Terbukti uji live ruangan uji 2026-12-10 (326/326 pesan terhapus,
+//    0/4 lampiran terpurge). Pratinjau tetap menampilkan daftar lampiran
+//    agar Owner tahu file apa yang harus dibersihkan manual.
 //  - 9: catatan purge tinggal di ruangan sebagai pesan ringkasan N+1.
 // Basis "both" (irisan jumlah DAN umur) logikanya dipertahankan + diuji,
 // tetapi TIDAK ditampilkan di panel pola Chrome (rentang waktu dan sisakan
@@ -310,7 +317,17 @@
     if ((mode === "messages" || mode === "both") && affectedAttachments.length > 0) {
       warnings.push({
         code: "attachments-included",
-        text: affectedAttachments.length + " lampiran ikut terhapus bersama pesannya."
+        text: affectedAttachments.length + " lampiran ikut terhapus dari dokumen bersama pesannya. " +
+          "File di bucket Storage TIDAK ikut terhapus otomatis — bersihkan manual via dashboard " +
+          "(Storage → room-files) sesudah hapus-semua; daftar file ada di arsip pratinjau."
+      });
+    }
+    if (basis === "all" && affectedAttachments.length > 0) {
+      warnings.push({
+        code: "delete-all-attachments-manual",
+        text: "Lampiran TIDAK terhapus otomatis dari bucket Storage — bersihkan MANUAL via dashboard " +
+          "(Storage → room-files) sesudah hapus-semua. " + affectedAttachments.length +
+          " file perlu dibersihkan; daftarnya ada di arsip pratinjau."
       });
     }
     if (mode === "attachments") {
@@ -560,30 +577,25 @@
   // Teks catatan purge (keputusan 9): diposting sebagai pesan ruangan
   // SETELAH penghapusan, sehingga menjadi pesan pertama sesudah
   // pembersihan (N+1) dan tidak ikut terhapus. Mencatat cakupan yang
-  // diputuskan Mhmd (3a/3b), jumlah AKTUAL, status RPC, dan checksum arsip.
+  // diputuskan Mhmd (3a/3b), jumlah AKTUAL, daftar file yang perlu
+  // dibersihkan MANUAL via dashboard, dan checksum arsip. TIDAK ada lagi
+  // status RPC — purge lampiran manual-only (keputusan Mhmd 2026-12-10).
   function buildPurgeLogText(params) {
     const p = params || {};
+    const manualPaths = Array.isArray(p.manualAttachPaths) ? p.manualAttachPaths : [];
     const lines = [];
     lines.push("\u{1F9F9} Pembersihan ruangan (hapus semua) selesai.");
     lines.push("Pelaku: " + String(p.actor || "?"));
     lines.push("Waktu: " + String(p.executedAt || new Date().toISOString()));
     lines.push("Pesan terhapus: " + (Number(p.deletedMessageCount) || 0) + " pesan (semua, tanpa pengecualian).");
     lines.push("Cakupan: pesan yang sudah ditarik ikut terhapus (3a); pesan penting ikut terhapus (3b).");
-    lines.push("Lampiran: " + (Number(p.deletedAttachCount) || 0) + " file terhapus via RPC purge.");
-    if (p.rpcStatus === "none") {
-      lines.push("Status lampiran: tidak ada lampiran yang perlu dihapus.");
-    } else if (p.rpcStatus === "ok") {
-      lines.push("Status lampiran: semua lampiran terhapus.");
-    } else if (p.rpcStatus === "partial") {
-      lines.push("Status lampiran: SEBAGIAN — " + ((p.failedAttachPaths || []).length) + " file TIDAK terhapus: " +
-        ((p.failedAttachPaths || []).slice(0, 5).join(", ") || "-") +
-        ". Bersihkan manual lewat dashboard / deploy ulang RPC.");
-    } else if (p.rpcStatus === "failed") {
-      lines.push("Status lampiran: GAGAL — " + ((p.failedAttachPaths || []).length) + " file TIDAK terhapus. " +
-        "Penyebab: " + String(p.rpcError || "RPC purge gagal") + ". Bersihkan manual lewat dashboard.");
-    }
-    if (Array.isArray(p.skippedReferencedPaths) && p.skippedReferencedPaths.length > 0) {
-      lines.push("Dilewati RPC (masih dirujuk pesan aktif): " + p.skippedReferencedPaths.length + " file.");
+    if (manualPaths.length === 0) {
+      lines.push("Lampiran: tidak ada lampiran yang perlu dibersihkan.");
+    } else {
+      lines.push("Lampiran: " + manualPaths.length + " file di dokumen ikut terhapus bersama pesannya. " +
+        "File di bucket TIDAK terhapus otomatis — bersihkan MANUAL via dashboard (Storage → room-files):");
+      lines.push(manualPaths.slice(0, 10).join(", ") +
+        (manualPaths.length > 10 ? " (+" + (manualPaths.length - 10) + " lagi — lihat arsip)" : ""));
     }
     lines.push("Seq sebelum hapus: " + (Number(p.seqBefore) || 0) + " (tidak direset; pesan ini adalah pesan pertama sesudah pembersihan).");
     lines.push("Arsip: " + String(p.archiveName || "-") + " (checksum " + String(p.archiveChecksum || "-") + ").");
