@@ -545,6 +545,35 @@ button:disabled, input:disabled { cursor: not-allowed; opacity: 0.45; }
 }
 .quote-bar-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .quote-cancel-btn { width: 26px; height: 26px; flex: none; border-radius: 50%; }
+
+/* Lampiran (opsi 2) */
+.attach-btn { flex: none; }
+.attach-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 6px 8px 6px 14px; border-radius: var(--radius-full); background: var(--bg-surface-2);
+  backdrop-filter: blur(20px) saturate(1.6); -webkit-backdrop-filter: blur(20px) saturate(1.6);
+  border: 1px solid var(--glass-border); box-shadow: var(--glass-rim);
+  font-size: 0.75rem; color: var(--text-secondary);
+}
+.attach-bar-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attach-cancel-btn { width: 26px; height: 26px; flex: none; border-radius: 50%; }
+.msg-attach-link { display: block; margin-top: 6px; }
+.msg-attach-img {
+  max-width: 100%; max-height: 320px; border-radius: 10px; display: block;
+  cursor: zoom-in; background: var(--bg-surface-2);
+}
+.msg-attach-file {
+  display: flex; gap: 8px; align-items: center; margin-top: 6px; padding: 8px 10px;
+  border-radius: 10px; border: 1px solid var(--glass-border); background: var(--bg-surface-2);
+  text-decoration: none; color: var(--text-primary);
+}
+.msg-attach-file:hover { border-color: var(--glass-border-strong); }
+.msg-attach-name {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 0.8125rem; font-weight: 600;
+}
+.msg-attach-size { flex: none; font-size: 0.75rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.msg-attach-invalid { display: block; margin-top: 6px; font-size: 0.75rem; font-style: italic; color: var(--text-muted); }
 .plus-popover {
   position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 60; min-width: 220px; padding: 6px;
   border-radius: 14px; background: var(--bg-surface-2);
@@ -578,4 +607,5 @@ button:disabled, input:disabled { cursor: not-allowed; opacity: 0.45; }
   .search-results { max-height: 240px; }
   .emoji-pop-btn { width: 34px; height: 34px; }
   .react-btn, .reply-btn { min-height: 30px; }
+  .msg-attach-img { max-height: 240px; }
 }
