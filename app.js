@@ -37,6 +37,12 @@ const renameForm = document.getElementById("rename-form");
 const roomNameInput = document.getElementById("room-name-input");
 const notificationButton = document.getElementById("menu-notifications");
 const notificationLabel = document.getElementById("notification-label");
+const attachBtn = document.getElementById("attach-btn");
+const attachInput = document.getElementById("attach-input");
+const attachBar = document.getElementById("attach-bar");
+const attachBarText = document.getElementById("attach-bar-text");
+const attachCancel = document.getElementById("attach-cancel");
+const sendBtn = document.querySelector("#send-form .send-btn");
 
 const REACTION_EMOJIS = ["👍", "❤️", "😂", "🔥", "🎉", "👀", "💯", "🙏"];
 const ONLINE_WINDOW_MS = 10 * 60 * 1000;
@@ -57,6 +63,26 @@ let unreadAfterId = null;
 let unreadBoundaryReady = false;
 let lastSeenWriteAt = 0;
 let notificationsEnabled = localStorage.getItem(NOTIFICATION_KEY) === "on";
+
+// Lampiran (opsi 2): file disimpan di Supabase Storage bucket privat
+// "room-files"; pesan hanya menyimpan referensi signed URL + path objek.
+// Lihat rancangan-opsi-2-lampiran.md bagian "Revisi signed URL".
+const ATTACH_BUCKET = "room-files";
+const ATTACH_MAX_BYTES = 10 * 1024 * 1024; // 10 MB
+const ATTACH_IMAGE_EXTS = ["jpg", "jpeg", "png", "gif", "webp"];
+const ATTACH_DANGEROUS_EXTS = ["html", "htm", "svg", "js", "mjs", "exe", "bat", "sh", "apk", "msi", "scr", "com", "jar", "dll", "ps1"];
+const ATTACH_ALLOWED_EXTS = [
+  ...ATTACH_IMAGE_EXTS,
+  "mp4", "webm", "mov", "mp3", "wav", "ogg",
+  "pdf", "txt", "md", "zip", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+  ...ATTACH_DANGEROUS_EXTS
+];
+const ATTACH_SIGNED_URL_TTL_SECONDS = 3600; // 1 jam
+const ATTACH_SIGN_REFRESH_MS = 5 * 60 * 1000; // buat ulang bila kedaluwarsa < 5 menit
+const ATTACH_SIGN_PREFIX = "/storage/v1/object/sign/room-files/room/";
+
+let pendingAttachment = null;
+const signedUrlCache = new Map();
 
 function loadConfig() {
   try {
@@ -153,6 +179,271 @@ function headers() {
     "Content-Type": "application/json"
   };
 }
+
+// ---- Lampiran (opsi 2) ----
+
+function attachExt(name) {
+  const base = String(name || "").split(/[\\/]/).pop();
+  const dot = base.lastIndexOf(".");
+  return dot > 0 ? base.slice(dot + 1).toLowerCase() : "";
+}
+
+function isInlineImageExt(ext) {
+  return ATTACH_IMAGE_EXTS.includes(ext);
+}
+
+function isDangerousExt(ext) {
+  return ATTACH_DANGEROUS_EXTS.includes(ext);
+}
+
+function isAllowedExt(ext) {
+  return ATTACH_ALLOWED_EXTS.includes(ext);
+}
+
+function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`;
+}
+
+function attachmentLabel(attach) {
+  if (!attach) return "";
+  const name = String(attach.name || "lampiran");
+  return attach.type === "image" ? `[gambar: ${name}]` : `[file: ${name}]`;
+}
+
+// Content-Type yang dikirim saat unggah. Tipe berbahaya selalu diunggah
+// sebagai application/octet-stream supaya server tidak pernah menyajikannya
+// sebagai text/html atau tipe yang bisa dieksekusi browser (syarat 4 Muninn).
+function uploadContentType(file, ext) {
+  if (isDangerousExt(ext)) return "application/octet-stream";
+  const byExt = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp" };
+  if (byExt[ext]) return byExt[ext];
+  return (file && file.type) || "application/octet-stream";
+}
+
+function randomUuid() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const hex = () => Math.floor(Math.random() * 0xffffffff).toString(16).padStart(8, "0");
+  const h = hex() + hex() + hex() + hex();
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+function storageObjectPath(ext) {
+  return `room/${randomUuid()}.${ext}`;
+}
+
+// Buat signed URL berumur pendek untuk satu objek. downloadName (opsional)
+// menambahkan parameter ?download= supaya server merespons dengan
+// Content-Disposition: attachment (paksa unduh).
+async function createSignedUrl(path, downloadName) {
+  let response;
+  try {
+    response = await fetch(
+      `${config.url}/storage/v1/object/sign/${ATTACH_BUCKET}/${path}`,
+      {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({ expiresIn: ATTACH_SIGNED_URL_TTL_SECONDS })
+      }
+    );
+  } catch (_) {
+    throw new Error("Server Supabase tidak terjangkau saat membuat tautan file.");
+  }
+  if (!response.ok) throw new Error(await readError(response));
+  const body = await response.json();
+  const signedPath = body && body.signedURL;
+  if (!signedPath || typeof signedPath !== "string") {
+    throw new Error("Server tidak mengembalikan signed URL.");
+  }
+  let url = `${config.url}/storage/v1${signedPath}`;
+  if (downloadName) url += `&download=${encodeURIComponent(downloadName)}`;
+  return url;
+}
+
+// Hanya signed URL dari bucket proyek sendiri yang boleh di-render.
+// Tolak URL publik (bucket privat), origin lain, prefix mirip, dan traversal.
+function isSafeAttachUrl(value) {
+  if (!config || typeof value !== "string" || !value) return false;
+  let parsed;
+  try {
+    parsed = new URL(value);
+  } catch (_) {
+    return false;
+  }
+  let origin;
+  try {
+    origin = new URL(config.url).origin;
+  } catch (_) {
+    return false;
+  }
+  if (parsed.origin !== origin) return false;
+  if (!parsed.pathname.startsWith(ATTACH_SIGN_PREFIX)) return false;
+  if (!parsed.searchParams.has("token")) return false;
+  let decodedPath = "";
+  try {
+    decodedPath = decodeURIComponent(parsed.pathname);
+  } catch (_) {
+    return false;
+  }
+  if (decodedPath.includes("..")) return false;
+  return true;
+}
+
+// URL yang dipakai untuk menampilkan lampiran: buat ulang signed URL dari
+// attach.path bila cache habis, kalau tidak pakai URL tersimpan (yang lolos
+// isSafeAttachUrl). Mengembalikan null bila tidak ada URL yang aman.
+async function getDisplaySignedUrl(attach) {
+  if (!attach) return null;
+  const path = typeof attach.path === "string" && attach.path ? attach.path : null;
+  const needsDownload = attach.type !== "image";
+  if (path) {
+    const cached = signedUrlCache.get(path);
+    if (cached && cached.expiresAt - Date.now() > ATTACH_SIGN_REFRESH_MS) return cached.url;
+    try {
+      const url = await createSignedUrl(path, needsDownload ? attach.name : null);
+      signedUrlCache.set(path, { url, expiresAt: Date.now() + ATTACH_SIGNED_URL_TTL_SECONDS * 1000 });
+      return url;
+    } catch (_) {
+      // Jatuh ke URL tersimpan di bawah.
+    }
+  }
+  return isSafeAttachUrl(attach.url) ? attach.url : null;
+}
+
+// Versi sinkron untuk render awal: pakai cache yang masih berlaku, kalau
+// tidak pakai URL tersimpan yang lolos cek keamanan. Null = jangan render.
+function initialAttachUrl(attach) {
+  if (!attach) return null;
+  const path = typeof attach.path === "string" && attach.path ? attach.path : null;
+  if (path) {
+    const cached = signedUrlCache.get(path);
+    if (cached && cached.expiresAt - Date.now() > ATTACH_SIGN_REFRESH_MS) return cached.url;
+  }
+  return isSafeAttachUrl(attach.url) ? attach.url : null;
+}
+
+// Perbarui elemen lampiran di latar belakang dengan signed URL segar.
+function refreshAttachmentElement(attach, applyUrl) {
+  if (!attach || typeof applyUrl !== "function") return;
+  getDisplaySignedUrl(attach).then((url) => {
+    if (url) applyUrl(url);
+  }).catch(() => {});
+}
+
+// Unggah file ke Storage lalu buat signed URL-nya. Mengembalikan objek
+// attach {type, url, path, name, size, mime}. Gagal -> throw, pesan tidak
+// dikirim, chip lampiran tetap ada supaya bisa dicoba lagi.
+async function uploadAttachment(file) {
+  const ext = attachExt(file.name);
+  if (!isAllowedExt(ext)) throw new Error("Tipe file tidak diizinkan.");
+  if (file.size > ATTACH_MAX_BYTES) throw new Error("File terlalu besar (maks. 10 MB).");
+  const path = storageObjectPath(ext);
+  let uploadResponse;
+  try {
+    uploadResponse = await fetch(
+      `${config.url}/storage/v1/object/${ATTACH_BUCKET}/${path}`,
+      {
+        method: "POST",
+        headers: {
+          apikey: config.key,
+          Authorization: `Bearer ${config.key}`,
+          "Content-Type": uploadContentType(file, ext)
+        },
+        body: file
+      }
+    );
+  } catch (_) {
+    throw new Error("Server Supabase tidak terjangkau saat mengunggah file.");
+  }
+  if (!uploadResponse.ok) throw new Error(await readError(uploadResponse));
+  const isImage = isInlineImageExt(ext);
+  const signedUrl = await createSignedUrl(path, isImage ? null : file.name);
+  signedUrlCache.set(path, { url: signedUrl, expiresAt: Date.now() + ATTACH_SIGNED_URL_TTL_SECONDS * 1000 });
+  return {
+    type: isImage ? "image" : "file",
+    url: signedUrl,
+    path,
+    name: file.name,
+    size: file.size,
+    mime: file.type || "application/octet-stream"
+  };
+}
+
+function clearAttachment() {
+  pendingAttachment = null;
+  if (attachInput) attachInput.value = "";
+  if (attachBar) attachBar.hidden = true;
+  if (attachBarText) attachBarText.textContent = "";
+}
+
+// Bangun elemen lampiran untuk satu pesan. Gambar aman (jpg/jpeg/png/gif/
+// webp) tampil inline; semua tipe lain — termasuk svg — hanya kartu tautan
+// unduh. SVG tidak pernah menjadi <img>, sekalipun field type dipalsukan.
+function renderAttachment(attach) {
+  const ext = attachExt(attach.path || attach.name || "");
+  const inlineImage = attach.type === "image" && isInlineImageExt(ext);
+  const initialUrl = initialAttachUrl(attach);
+  const hasPath = typeof attach.path === "string" && Boolean(attach.path);
+  if (!initialUrl && !hasPath) {
+    const invalid = document.createElement("span");
+    invalid.className = "msg-attach-invalid";
+    invalid.textContent = "[lampiran tidak valid]";
+    return invalid;
+  }
+  if (inlineImage) {
+    const link = document.createElement("a");
+    link.className = "msg-attach-link";
+    link.target = "_blank";
+    link.rel = "noopener";
+    if (initialUrl) {
+      link.href = initialUrl;
+    }
+    const img = document.createElement("img");
+    img.className = "msg-attach-img";
+    img.alt = String(attach.name || "gambar");
+    img.loading = "lazy";
+    if (initialUrl) img.src = initialUrl;
+    link.append(img);
+    if (hasPath) {
+      refreshAttachmentElement(attach, (url) => {
+        link.href = url;
+        img.src = url;
+      });
+      img.addEventListener("error", () => {
+        if (img.dataset.retried) return;
+        img.dataset.retried = "1";
+        refreshAttachmentElement(attach, (url) => {
+          link.href = url;
+          img.src = url;
+        });
+      });
+    }
+    return link;
+  }
+  const link = document.createElement("a");
+  link.className = "msg-attach-file";
+  link.target = "_blank";
+  link.rel = "noopener";
+  if (initialUrl) link.href = initialUrl;
+  link.setAttribute("download", String(attach.name || ""));
+  const name = document.createElement("span");
+  name.className = "msg-attach-name";
+  name.textContent = String(attach.name || "file");
+  const size = document.createElement("span");
+  size.className = "msg-attach-size";
+  size.textContent = formatBytes(attach.size);
+  link.append(name, size);
+  if (hasPath) {
+    refreshAttachmentElement(attach, (url) => {
+      link.href = url;
+    });
+  }
+  return link;
+}
+
+// ---- Akhir lampiran (opsi 2) ----
 
 async function readError(response) {
   let detail = "";
@@ -381,7 +672,7 @@ function notifyNewMessages(messages) {
   if (!document.hidden && document.hasFocus()) return;
   const message = fresh[fresh.length - 1];
   const notification = new Notification(`${message.from || "Anggota"} di ${currentRoomName}`, {
-    body: String(message.text || "").slice(0, 160),
+    body: String(message.text || attachmentLabel(message.attach) || "").slice(0, 160),
     tag: `musetalk-bridge-${messageKey(message)}`
   });
   notification.onclick = () => {
@@ -617,9 +908,10 @@ function render(doc) {
       quote.className = "quote-box";
       const author = document.createElement("strong");
       author.textContent = `${quoted.from || "Tanpa nama"}:`;
-      const quotedText = quoted.deleted
+      const quotedRaw = quoted.deleted
         ? "Pesan ini telah ditarik"
-        : String(quoted.text || "").slice(0, 95) + (String(quoted.text || "").length > 95 ? "..." : "");
+        : String(quoted.text || "") || attachmentLabel(quoted.attach);
+      const quotedText = quotedRaw.slice(0, 95) + (quotedRaw.length > 95 ? "..." : "");
       quote.append(author, document.createTextNode(` ${quotedText}`));
       bubble.append(quote);
     }
@@ -629,6 +921,7 @@ function render(doc) {
     if (message.deleted) text.textContent = "Pesan ini telah ditarik";
     else appendMentionText(text, message.text || "");
     bubble.append(text);
+    if (!message.deleted && message.attach) bubble.append(renderAttachment(message.attach));
     if (!message.deleted) bubble.append(messageActions(message, own));
 
     if (own) {
@@ -658,7 +951,7 @@ function render(doc) {
 
 function setReplyTo(message) {
   replyToMessage = message;
-  const text = String(message.text || "").replace(/\s+/g, " ").slice(0, 120);
+  const text = String(message.text || attachmentLabel(message.attach) || "").replace(/\s+/g, " ").slice(0, 120);
   quoteBarText.textContent = `Membalas ${message.from || "anggota"}: ${text}`;
   quoteBar.hidden = false;
   messageInput.focus();
@@ -788,7 +1081,8 @@ function renderSearchResults() {
   const matches = currentMessages
     .filter((message) => !message.deleted && (
       String(message.text || "").toLocaleLowerCase("id-ID").includes(query) ||
-      String(message.from || "").toLocaleLowerCase("id-ID").includes(query)
+      String(message.from || "").toLocaleLowerCase("id-ID").includes(query) ||
+      String(message.attach && message.attach.name || "").toLocaleLowerCase("id-ID").includes(query)
     ))
     .slice(-30)
     .reverse();
@@ -807,7 +1101,7 @@ function renderSearchResults() {
       meta.textContent = `${message.from || "Tanpa nama"} · ${formatTime(message.ts)}`;
       const text = document.createElement("span");
       text.className = "search-result-text";
-      text.textContent = String(message.text || "").slice(0, 180);
+      text.textContent = String(message.text || attachmentLabel(message.attach) || "").slice(0, 180);
       button.append(meta, text);
       button.addEventListener("click", () => jumpToMessage(message));
       searchResults.append(button);
@@ -970,11 +1264,13 @@ sendForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!config || busy) return;
   const text = messageInput.value.trim();
-  if (!text) return;
+  if (!text && !pendingAttachment) return;
 
   busy = true;
   setError("");
-  setStatus("Mengirim pesan...", 0);
+  setStatus(pendingAttachment ? "Mengunggah file..." : "Mengirim pesan...", 0);
+  if (sendBtn) sendBtn.disabled = true;
+  if (attachBtn) attachBtn.disabled = true;
   const random = Math.floor(Math.random() * 0xffffff).toString(16).padStart(6, "0");
   const mentions = extractMentions(text);
   const message = {
@@ -992,6 +1288,11 @@ sendForm.addEventListener("submit", async (event) => {
   const sentAt = message.ts;
 
   try {
+    if (pendingAttachment) {
+      // Unggah dulu, baru kirim pesan. Gagal unggah -> pesan tidak dikirim,
+      // chip lampiran tetap ada supaya bisa dicoba lagi.
+      message.attach = await uploadAttachment(pendingAttachment);
+    }
     const doc = await writeWithRetry({
       message,
       apply(docToUpdate) {
@@ -1003,6 +1304,7 @@ sendForm.addEventListener("submit", async (event) => {
     messageInput.value = "";
     mentionPopover.hidden = true;
     clearReply();
+    clearAttachment();
     chatViewport.scrollTop = chatViewport.scrollHeight;
     setStatus("Pesan terkirim.");
   } catch (error) {
@@ -1010,7 +1312,36 @@ sendForm.addEventListener("submit", async (event) => {
     setError(error.message);
   } finally {
     busy = false;
+    if (sendBtn) sendBtn.disabled = false;
+    if (attachBtn) attachBtn.disabled = false;
   }
+});
+
+// Lampiran (opsi 2): pilih file, validasi, tampilkan chip tertunda.
+attachBtn.addEventListener("click", () => attachInput.click());
+attachInput.addEventListener("change", () => {
+  const file = attachInput.files && attachInput.files[0];
+  if (!file) return;
+  const ext = attachExt(file.name);
+  if (!isAllowedExt(ext)) {
+    setError("Tipe file tidak diizinkan.");
+    attachInput.value = "";
+    return;
+  }
+  if (file.size > ATTACH_MAX_BYTES) {
+    setError("File terlalu besar (maks. 10 MB).");
+    attachInput.value = "";
+    return;
+  }
+  pendingAttachment = file;
+  attachBarText.textContent = `${file.name} (${formatBytes(file.size)})`;
+  attachBar.hidden = false;
+  setError("");
+  messageInput.focus();
+});
+attachCancel.addEventListener("click", () => {
+  clearAttachment();
+  messageInput.focus();
 });
 
 function closeDrawer() {
