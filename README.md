@@ -316,12 +316,14 @@ terbaru yang dipertahankan sebagai bukti.
 
 Mode terpisah dari "Semua": **semua pesan terhapus, tanpa pengecualian**
 — termasuk pesan terbaru, pesan yang sudah ditarik, dan pesan penting.
-Lampiran ikut dihapus lewat RPC purge. Tidak ada pesan yang dipertahankan.
+Lampiran di dokumen ikut terhapus bersama pesannya; file di bucket
+dibersihkan MANUAL via dashboard sesudah hapus-semua (tidak ada purge
+otomatis). Tidak ada pesan yang dipertahankan.
 Keputusan Mhmd 2026-12-10: poin 4 (lampiran ikut dihapus), 3a (pesan
 deleted ikut terhapus), 3b (pesan penting ikut terhapus, konfirmasi wajib
-menyatakan eksplisit), 6 (purge via RPC/fungsi server terbatas dengan
-pemeriksaan owner), 9 (catatan purge di ruangan sebagai pesan ringkasan
-pasca-hapus N+1).
+menyatakan eksplisit), 6 (manual-only — awalnya direncanakan purge via
+RPC/fungsi server terbatas, DICABUT 2026-12-10 14:19 WIB, lihat di bawah),
+9 (catatan purge di ruangan sebagai pesan ringkasan pasca-hapus N+1).
 
 ### Cara memakai (hanya Owner)
 
@@ -337,9 +339,11 @@ pasca-hapus N+1).
    memeriksanya", lalu klik **Lanjut ke konfirmasi**.
 5. **Langkah 2 konfirmasi**: ketik frasa persis `HAPUS SEMUA`, lalu klik
    **Hapus semua pesan sekarang**.
-6. Urutan eksekusi: hapus pesan (dengan tiket purge satu-kali) → purge
-   lampiran via RPC → posting catatan purge sebagai pesan pertama sesudah
-   pembersihan. `seq` tidak direset.
+6. Urutan eksekusi: hapus pesan → posting catatan purge sebagai pesan
+   pertama sesudah pembersihan (berisi daftar file yang perlu dibersihkan
+   manual). `seq` tidak direset.
+7. **Sesudah hapus-semua, bersihkan file lampiran MANUAL via dashboard**
+   (lihat "Lampiran dibersihkan manual via dashboard" di bawah).
 
 ### Gerbang yang harus lolos sebelum tombol hapus aktif
 
@@ -348,32 +352,55 @@ pasca-hapus N+1).
   lengkap; centang arsip; frasa tepat. Gerbang ini diperiksa ulang di
   kode eksekusi (bukan hanya di UI) — arsip diverifikasi ulang dan seq
   diperiksa ulang tepat sebelum tulis.
-- Bila RPC belum ter-deploy atau panggilannya gagal, eksekusi melaporkan
-  **kegagalan parsial** (pesan terhapus, lampiran TIDAK terhapus) dan tidak
-  boleh mengklaim lampiran terhapus.
+- Hasil "berhasil" berarti pesan terhapus + catatan purge terposting.
+  Daftar file yang perlu dibersihkan manual selalu ditampilkan di hasil
+  dan di catatan purge — bukan kegagalan, melainkan jalur yang diharapkan.
 
-### RPC purge lampiran (wajib di-deploy Mhmd dulu)
+### Lampiran dibersihkan manual via dashboard (manual-only)
 
-File `rpc-purge-attachments.sql` berisi fungsi Postgres
-`purge_room_attachments(p_actor, p_nonce, p_paths)` (security definer).
-Deployment lewat SQL Editor — lihat instruksi di kepala file itu.
-Fungsi memeriksa tiket satu-kali (`purgeAuth`, 10 menit) + Owner di
-dokumen ruangan, memvalidasi path (`room/<uuid>.<ext>`, allowlist sama
-dengan policy upload), tidak menghapus path yang masih dirujuk pesan
-aktif, lalu menghapus objek di bucket `room-files` dan membersihkan tiket.
-**Jangan** tambahkan policy DELETE untuk peran anon — fungsi ini
-menggantikannya. Batas jujur: anon key bersifat public-ish, jadi
-pemeriksaan ini adalah pengaman terhadap kecelakaan/penyalahgunaan kasual,
-bukan bukti kriptografis kepemilikan (lihat LAPORAN-IMPLEMENTASI-HAPUS-SEMUA.md).
+**Kenapa tidak ada purge otomatis?** Semula direncanakan fungsi Postgres
+`purge_room_attachments` (security definer) yang menghapus file dari
+`storage.objects` lewat SQL. Uji live di ruangan uji 2026-12-10
+membuktikan fungsi itu TIDAK BISA bekerja: Supabase memblokir DELETE
+langsung dari `storage.objects` via SQL — error 42501 "Direct deletion
+from storage tables is not allowed. Use the Storage API instead." — bahkan
+via fungsi SECURITY DEFINER sebagai postgres. Hasil uji: 326/326 pesan
+terhapus, 0/4 lampiran terpurge. PostgREST memetakan 42501 → HTTP 401,
+sehingga aplikasi sempat salah melaporkannya sebagai "kunci anon ditolak"
+(padahal kunci anon valid). Mhmd memutuskan 2026-12-10 14:19 WIB:
+**manual saja via dashboard** — tanpa Edge Function, tanpa policy DELETE
+anon. File `rpc-purge-attachments.sql` dipertahankan sebagai jejak audit
+dengan header DEPRECATED; **jangan di-deploy (ulang)**.
+
+**Langkah bersih manual (Owner, sesudah tiap hapus-semua):**
+1. Buka dashboard Supabase proyek → **Storage** → bucket **`room-files`**.
+2. Masuk folder **`room/`**.
+3. Hapus file yang tercantum di catatan purge (pesan pertama sesudah
+   pembersihan) atau di hasil eksekusi di panel Bersihkan. Daftar yang
+   sama ada di arsip pratinjau (.json) — tiap entri pesan membawa
+   `attach.path` + `attach.name`.
+4. Periksa: sesudah dihapus, tidak ada lagi file yatim di `room/` (file
+   yang path-nya tidak dirujuk pesan mana pun — panel Bersihkan
+   menampilkan daftar yatim bila ada).
+
+**Jangan** tambahkan policy DELETE untuk peran anon — siapa pun pemegang
+kunci anon bisa menghapus semua file bucket tanpa tiket. Batas jujur:
+pemeriksaan Owner di aplikasi web hanya sisi klien (nama yang diisi
+sendiri saat login); anon key bersifat public-ish, jadi konfirmasi 2
+langkah adalah mitigasi, bukan bukti kriptografis kepemilikan (lihat
+LAPORAN-IMPLEMENTASI-HAPUS-SEMUA.md dan LAPORAN-RAPIKAN-MANUAL.md).
 
 ### Uji
 
-- `node prune-preview.test.js` — 143 uji (79 lama + 64 uji D12 khusus
-  hapus-semua, termasuk kriteria lulus uji race yang ditulis eksplisit).
+- `node prune-preview.test.js` — 148 uji (79 lama + 64 uji D12 khusus
+  hapus-semua + 5 uji manual-only baru, termasuk kriteria lulus uji race
+  yang ditulis eksplisit).
 - `prune-smoke.test.py` (Playwright + Chrome sistem) — 30 uji DOM
   end-to-end dengan Supabase di-mock: alur pratinjau → arsip → konfirmasi
-  2 langkah → eksekusi → RPC terpanggil dengan tiket → catatan purge N+1.
-- Laporan lengkap: `LAPORAN-IMPLEMENTASI-HAPUS-SEMUA.md`.
+  2 langkah → eksekusi (tanpa panggilan RPC, tanpa tiket) → catatan purge
+  N+1 berisi daftar bersih manual.
+- Laporan lengkap: `LAPORAN-IMPLEMENTASI-HAPUS-SEMUA.md`,
+  `LAPORAN-RAPIKAN-MANUAL.md`.
 
 ## Keamanan
 
