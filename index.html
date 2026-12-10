@@ -257,8 +257,14 @@
           <span>Hapus N pesan tertua</span>
           <input id="prune-oldest-count" class="prune-num" type="number" min="1" max="10000" step="1" value="50" disabled aria-label="Jumlah pesan tertua yang dihapus">
         </label>
-        <p class="prune-hint">Rentang waktu dan jumlah pesan adalah alternatif — hanya satu yang aktif. Pilihan "Semua" berarti semua pesan kecuali minimal 50 pesan terbaru yang selalu dipertahankan.</p>
+        <label class="prune-radio prune-radio-danger">
+          <input type="radio" name="prune-basis" value="all">
+          <span><strong>Hapus semua tanpa pengecualian</strong><br><small>Semua pesan dihapus — termasuk pesan terbaru, pesan yang sudah ditarik, dan pesan penting. Lampiran ikut dihapus lewat RPC purge. Tidak ada pesan yang dipertahankan.</small></span>
+        </label>
+        <p class="prune-hint">Rentang waktu dan jumlah pesan adalah alternatif — hanya satu yang aktif. Pilihan "Semua" berarti semua pesan kecuali minimal 50 pesan terbaru yang selalu dipertahankan. "Hapus semua tanpa pengecualian" adalah mode yang TERPISAH dan berbeda: benar-benar semua pesan terhapus.</p>
       </fieldset>
+
+      <p id="prune-deleteall-note" class="prune-warn prune-warn-strong" hidden>Mode hapus semua: SEMUA pesan akan terhapus tanpa pengecualian — termasuk pesan terbaru, pesan yang sudah ditarik, dan pesan penting. Tidak ada penanda penting yang melindunginya (penanda "belum aktif"). Lampiran ikut dihapus lewat RPC purge setelah arsip terverifikasi lengkap.</p>
 
       <fieldset class="prune-group">
         <legend class="field-label">Yang dihapus</legend>
@@ -288,13 +294,32 @@
         <div id="prune-orphans" class="prune-orphans"></div>
         <div class="prune-archive">
           <button id="prune-archive-btn" class="btn-secondary" type="button">Unduh arsip pratinjau (.json)</button>
-          <p class="prune-hint">Arsip menyimpan path objek, nama file, ID pesan, pengirim, dan waktu — bukan signed URL lama (kedaluwarsa 1 jam). Unduh dulu sebelum penghapusan permanen.</p>
+          <p class="prune-hint">Arsip menyimpan path objek, nama file, ID pesan, pengirim, dan waktu — bukan signed URL lama (kedaluwarsa 1 jam). Unduh dulu sebelum penghapusan permanen. Untuk mode hapus semua, arsip diverifikasi kelengkapannya (jumlah, id, manifest lampiran, checksum) sebelum tombol hapus bisa aktif.</p>
+        </div>
+
+        <div id="prune-confirm" class="prune-confirm" hidden>
+          <div class="prune-sub-title">Konfirmasi hapus semua (2 langkah)</div>
+          <div id="prune-confirm-impact" class="prune-summary"></div>
+          <label class="prune-check">
+            <input type="checkbox" id="prune-archive-check">
+            <span><strong>Saya sudah mengunduh arsip dan memeriksanya</strong><br><small>Arsip adalah satu-satunya salinan sebelum penghapusan permanen.</small></span>
+          </label>
+          <button id="prune-confirm-next" class="btn-secondary" type="button" disabled>Lanjut ke konfirmasi</button>
+          <div id="prune-confirm-step2" hidden>
+            <p class="prune-hint">Langkah 2: ketik frasa konfirmasi persis untuk mengaktifkan tombol hapus. Pesan penting ikut terhapus — tidak ada pengecualian.</p>
+            <label class="field-label" for="prune-confirm-phrase">Ketik HAPUS SEMUA</label>
+            <input id="prune-confirm-phrase" class="prune-phrase" type="text" autocomplete="off" placeholder="HAPUS SEMUA" aria-label="Ketik frasa konfirmasi HAPUS SEMUA">
+            <button id="prune-execute-btn" class="prune-execute-btn" type="button" disabled>Hapus semua pesan sekarang</button>
+            <button id="prune-confirm-cancel" class="btn-secondary" type="button">Batal</button>
+            <p class="prune-hint">Pemeriksaan Owner di aplikasi web hanya sisi klien (nama yang diisi sendiri saat login). Konfirmasi ini adalah mitigasi, bukan pengganti keamanan server — RPC purge memeriksa tiket satu-kali + Owner di dokumen ruangan sebelum menghapus file bucket.</p>
+          </div>
+          <div id="prune-execute-result" class="prune-result" hidden></div>
         </div>
       </div>
 
       <div class="prune-footer">
         <button id="prune-delete-btn" class="prune-delete-btn" type="button" disabled title="Penghapusan belum diaktifkan pada tahap pratinjau ini.">Hapus data (belum diaktifkan)</button>
-        <p class="prune-hint">Tahap berikutnya (belum aktif): konfirmasi 2 langkah — ringkasan + centang arsip + ketik kata konfirmasi. Tombol hapus di atas sengaja nonaktif dan tidak terhubung ke jalur hapus apa pun.</p>
+        <p class="prune-hint">Pembersihan sebagian (rentang waktu / sisakan N / N tertua) tetap pratinjau saja — tombol di atas sengaja nonaktif dan tidak terhubung ke jalur hapus apa pun. Hanya mode "Hapus semua tanpa pengecualian" yang punya jalur eksekusi, dan itu pun baru aktif sesudah arsip terverifikasi + konfirmasi 2 langkah + pratinjau tidak kedaluwarsa.</p>
         <button id="prune-close" class="btn-secondary" type="button">Tutup</button>
       </div>
     </div>
