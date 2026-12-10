@@ -5,12 +5,14 @@ Menjalankan index.html di Chromium headless dengan seluruh panggilan
 Supabase di-mock lewat route interception (tidak ada jaringan nyata):
   - GET  /rest/v1/app_data        -> dokumen ruangan tiruan (stateful)
   - POST /rest/v1/app_data        -> simpan dokumen tiruan, kembalikan 200
-  - POST /rest/v1/rpc/purge_room_attachments -> kembalikan {deleted: [...]}
+  - POST /rest/v1/rpc/*           -> dicatat sebagai pelanggaran (TIDAK
+    boleh ada panggilan RPC — jalur manual-only, RPC dicabut 2026-12-10)
 Alur yang diuji: buka modal Bersihkan (sebagai Owner) -> pilih "Hapus semua
 tanpa pengecualian" -> pratinjau mencakup semua pesan -> unduh arsip
 (terverifikasi) -> centang arsip -> lanjut konfirmasi -> ketik frasa ->
-tombol eksekusi aktif -> klik eksekusi -> pesan terhapus, RPC terpanggil
-dengan tiket purgeAuth, catatan purge N+1 terposting, seq tidak direset.
+tombol eksekusi aktif -> klik eksekusi -> pesan terhapus, TIDAK ada
+panggilan RPC, TIDAK ada tiket purgeAuth, hasil "berhasil" dengan daftar
+bersih manual, catatan purge N+1 terposting, seq tidak direset.
 
 Jalankan: ~/workspace/.venv-youtube-autopilot/bin/python prune-smoke.test.py
 Butuh: playwright + chromium (sudah terpasang di VM ini).
@@ -81,7 +83,7 @@ def make_doc():
 
 
 def main():
-    state = {"doc": make_doc(), "rpc_calls": [], "rpc_doc_at_call": []}
+    state = {"doc": make_doc(), "rpc_calls": []}
     with sync_playwright() as pw:
         # Pakai Chrome sistem (/usr/bin/google-chrome) — Playwright cache
         # tidak ada di VM ini; pola fallback antislop-pixel.
@@ -113,23 +115,11 @@ def main():
                 if body and isinstance(body, list) and body[0].get("value"):
                     state["doc"] = json.loads(body[0]["value"])
                 route.fulfill(status=200, content_type="application/json", body="[]")
-            elif "/rest/v1/rpc/purge_room_attachments" in url and req.method == "POST":
-                state["rpc_calls"].append(json.loads(req.post_data or "{}"))
-                # Catat dokumen saat RPC dipanggil (tiket harus masih ada).
-                state["rpc_doc_at_call"].append(json.loads(json.dumps(state["doc"])))
-                paths = state["rpc_calls"][-1].get("p_paths", [])
-                route.fulfill(
-                    status=200,
-                    content_type="application/json",
-                    body=json.dumps({
-                        "deleted": paths,
-                        "skipped_referenced": [],
-                        "skipped_invalid": [],
-                        "requested": len(paths),
-                        "actor": "Mhmd",
-                        "ticket_cleared": True,
-                    }),
-                )
+            elif "/rest/v1/rpc/" in url:
+                # Jalur manual-only: panggilan RPC apa pun adalah pelanggaran.
+                # Dicatat agar uji bisa menegaskan TIDAK ada panggilan RPC.
+                state["rpc_calls"].append(req.post_data or "")
+                route.fulfill(status=404, body="{}")
             else:
                 route.fulfill(status=404, body="{}")
 
@@ -173,6 +163,8 @@ def main():
         impact = page.locator("#prune-confirm-impact").inner_text()
         check("dampak konfirmasi menyebut arsip terverifikasi + checksum",
               "Terverifikasi" in impact and "checksum" in impact, impact)
+        check("dampak konfirmasi menyebut lampiran dibersihkan manual via dashboard",
+              "manual via dashboard" in impact, impact)
 
         # Langkah 1: centang arsip -> lanjut.
         page.check("#prune-archive-check")
@@ -197,7 +189,10 @@ def main():
         result = page.locator("#prune-execute-result").inner_text()
         check("hasil eksekusi: 'Hapus semua selesai.'", "Hapus semua selesai." in result, result)
         check("hasil eksekusi: 10 pesan terhapus", "10 pesan" in result, result)
-        check("hasil eksekusi: 1 lampiran terhapus", "1 file" in result, result)
+        check("hasil eksekusi: 1 lampiran perlu dibersihkan manual (bukan 'terhapus')",
+              "Dibersihkan MANUAL via dashboard" in result and ATTACH["path"] in result, result)
+        check("hasil eksekusi: TIDAK ada kata SEBAGIAN/GAGAL untuk lampiran",
+              "SEBAGIAN" not in result and "GAGAL" not in result, result)
 
         doc = state["doc"]
         check("dokumen akhir: hanya 1 pesan tersisa (catatan purge N+1)",
@@ -209,27 +204,16 @@ def main():
               and "checksum" in log_msg.get("text", ""), log_msg.get("text", "")[:200])
         check("catatan purge: menyatakan pesan penting ikut terhapus",
               "pesan penting ikut terhapus" in log_msg.get("text", ""))
+        check("catatan purge: menyebut bersih MANUAL via dashboard + path lampiran",
+              "MANUAL via dashboard" in log_msg.get("text", "")
+              and ATTACH["path"] in log_msg.get("text", ""), log_msg.get("text", "")[:300])
         check("seq TIDAK direset (tetap 10 sebelum log, 11 sesudah)",
               doc["seq"] == 11, doc["seq"])
         check("anggota + nama ruangan tidak berubah",
               len(doc["members"]) == 4 and doc.get("roomName") == "Muse Talk")
-        check("RPC purge dipanggil 1 kali", len(state["rpc_calls"]) == 1, len(state["rpc_calls"]))
-        if state["rpc_calls"]:
-            call = state["rpc_calls"][0]
-            check("RPC dipanggil dengan actor Mhmd + path lampiran",
-                  call.get("p_actor") == "Mhmd"
-                  and call.get("p_paths") == [ATTACH["path"]], call)
-            check("RPC dipanggil dengan nonce tiket (bukan string kosong)",
-                  bool(call.get("p_nonce")), call.get("p_nonce"))
-        if state["rpc_doc_at_call"]:
-            doc_at_rpc = state["rpc_doc_at_call"][0]
-            check("tiket purgeAuth ada di dokumen saat RPC dipanggil",
-                  isinstance(doc_at_rpc.get("purgeAuth"), dict)
-                  and doc_at_rpc["purgeAuth"].get("actor") == "Mhmd",
-                  doc_at_rpc.get("purgeAuth"))
-            check("pesan sudah terhapus saat RPC dipanggil (0 pesan lama)",
-                  len(doc_at_rpc.get("messages", [])) == 0,
-                  len(doc_at_rpc.get("messages", [])))
+        check("TIDAK ada panggilan RPC sama sekali (manual-only)", len(state["rpc_calls"]) == 0, len(state["rpc_calls"]))
+        check("TIDAK ada tiket purgeAuth di dokumen akhir",
+              "purgeAuth" not in doc, doc.get("purgeAuth"))
 
         browser.close()
 

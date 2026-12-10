@@ -1,4 +1,29 @@
 -- ============================================================================
+-- DEPRECATED — JANGAN DI-DEPLOY (ULANG). FUNGSI INI TIDAK BISA BEKERJA.
+-- ============================================================================
+-- Keputusan Mhmd 2026-12-10 14:19 WIB: purge lampiran MANUAL-ONLY via
+-- dashboard (tanpa Edge Function, tanpa policy DELETE anon).
+--
+-- ALASAN: Supabase MEMBLOKIR DELETE langsung dari tabel storage.objects
+-- via SQL — error 42501 "Direct deletion from storage tables is not
+-- allowed. Use the Storage API instead." — bahkan via fungsi SECURITY
+-- DEFINER yang berjalan sebagai postgres. Terbukti uji live di ruangan
+-- uji 2026-12-10: 326/326 pesan terhapus, 0/4 lampiran terpurge (APK,
+-- ZIP, JPG, HTML tetap di bucket). PostgREST memetakan 42501 → HTTP 401,
+-- sehingga aplikasi sempat salah melaporkannya sebagai "kunci anon
+-- ditolak" (padahal kunci anon valid).
+--
+-- Akibatnya: hapus-semua di web app TIDAK LAGI memanggil fungsi ini dan
+-- TIDAK LAGI menulis tiket purgeAuth. Lampiran dibersihkan MANUAL oleh
+-- Owner lewat dashboard (Storage → room-files → folder room/) sesudah
+-- tiap hapus-semua; daftar file ada di catatan purge dan arsip pratinjau.
+--
+-- File ini DIPERTAHANKAN sebagai jejak audit saja (desain awal + bukti
+-- bahwa jalur SQL sudah dicoba dan gagal). Isi di bawah ini adalah desain
+-- ASLI yang sudah tidak berlaku — jangan dipakai sebagai acuan deploy.
+-- ============================================================================
+--
+-- ============================================================================
 -- purge_room_attachments — hapus file lampiran ruangan lewat RPC (server-side)
 -- Muse Talk Bridge — fitur "Hapus semua tanpa pengecualian"
 -- ============================================================================
