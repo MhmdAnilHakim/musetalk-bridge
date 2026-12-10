@@ -259,12 +259,12 @@
         </label>
         <label class="prune-radio prune-radio-danger">
           <input type="radio" name="prune-basis" value="all">
-          <span><strong>Hapus semua tanpa pengecualian</strong><br><small>Semua pesan dihapus — termasuk pesan terbaru, pesan yang sudah ditarik, dan pesan penting. Lampiran ikut dihapus lewat RPC purge. Tidak ada pesan yang dipertahankan.</small></span>
+          <span><strong>Hapus semua tanpa pengecualian</strong><br><small>Semua pesan dihapus — termasuk pesan terbaru, pesan yang sudah ditarik, dan pesan penting. Lampiran di dokumen ikut terhapus; file di bucket dibersihkan manual via dashboard. Tidak ada pesan yang dipertahankan.</small></span>
         </label>
         <p class="prune-hint">Rentang waktu dan jumlah pesan adalah alternatif — hanya satu yang aktif. Pilihan "Semua" berarti semua pesan kecuali minimal 50 pesan terbaru yang selalu dipertahankan. "Hapus semua tanpa pengecualian" adalah mode yang TERPISAH dan berbeda: benar-benar semua pesan terhapus.</p>
       </fieldset>
 
-      <p id="prune-deleteall-note" class="prune-warn prune-warn-strong" hidden>Mode hapus semua: SEMUA pesan akan terhapus tanpa pengecualian — termasuk pesan terbaru, pesan yang sudah ditarik, dan pesan penting. Tidak ada penanda penting yang melindunginya (penanda "belum aktif"). Lampiran ikut dihapus lewat RPC purge setelah arsip terverifikasi lengkap.</p>
+      <p id="prune-deleteall-note" class="prune-warn prune-warn-strong" hidden>Mode hapus semua: SEMUA pesan akan terhapus tanpa pengecualian — termasuk pesan terbaru, pesan yang sudah ditarik, dan pesan penting. Tidak ada penanda penting yang melindunginya (penanda "belum aktif"). Lampiran di dokumen ikut terhapus; file di bucket dibersihkan manual via dashboard sesudah hapus-semua (daftar file ada di arsip).</p>
 
       <fieldset class="prune-group">
         <legend class="field-label">Yang dihapus</legend>
@@ -274,7 +274,7 @@
         </label>
         <label class="prune-check">
           <input type="checkbox" id="prune-cat-attachments" checked>
-          <span><strong>Lampiran</strong><br><small>Lampiran ikut terhapus bersama pesannya; bila hanya Lampiran dicentang, pesan tetap ada dan hanya lampirannya yang dilepas (mode ini masih menunggu keputusan Mhmd).</small></span>
+          <span><strong>Lampiran</strong><br><small>Lampiran di dokumen ikut terhapus bersama pesannya (file di bucket dibersihkan manual via dashboard); bila hanya Lampiran dicentang, pesan tetap ada dan hanya lampirannya yang dilepas (mode ini masih menunggu keputusan Mhmd).</small></span>
         </label>
       </fieldset>
 
@@ -311,7 +311,7 @@
             <input id="prune-confirm-phrase" class="prune-phrase" type="text" autocomplete="off" placeholder="HAPUS SEMUA" aria-label="Ketik frasa konfirmasi HAPUS SEMUA">
             <button id="prune-execute-btn" class="prune-execute-btn" type="button" disabled>Hapus semua pesan sekarang</button>
             <button id="prune-confirm-cancel" class="btn-secondary" type="button">Batal</button>
-            <p class="prune-hint">Pemeriksaan Owner di aplikasi web hanya sisi klien (nama yang diisi sendiri saat login). Konfirmasi ini adalah mitigasi, bukan pengganti keamanan server — RPC purge memeriksa tiket satu-kali + Owner di dokumen ruangan sebelum menghapus file bucket.</p>
+            <p class="prune-hint">Pemeriksaan Owner di aplikasi web hanya sisi klien (nama yang diisi sendiri saat login). Konfirmasi ini adalah mitigasi, bukan pengganti keamanan server. Lampiran dibersihkan manual via dashboard sesudah hapus-semua — tidak ada penghapusan file otomatis.</p>
           </div>
           <div id="prune-execute-result" class="prune-result" hidden></div>
         </div>
