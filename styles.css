@@ -595,6 +595,77 @@ button:disabled, input:disabled { cursor: not-allowed; opacity: 0.45; }
 .rename-card { width: min(380px, 100%); }
 .rename-card h2 { font-family: var(--font-header); font-size: 1.0625rem; font-weight: 700; letter-spacing: -0.025em; }
 .rename-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+/* Bersihkan ruangan (pratinjau saja) — pola Chrome "Hapus data penjelajahan". */
+.prune-card { width: min(560px, 100%); max-height: min(88vh, 860px); overflow-y: auto; }
+.prune-card h2 { font-family: var(--font-header); font-size: 1.0625rem; font-weight: 700; letter-spacing: -0.025em; }
+.prune-marker-note {
+  margin: 2px 0 4px; padding: 8px 10px; border-radius: var(--radius-sm);
+  border: 1px solid var(--glass-border-strong); background: var(--bg-surface-2);
+  font-size: 0.8125rem; color: var(--text-secondary);
+}
+.prune-group { border: none; padding: 0; margin: 10px 0 0; display: flex; flex-direction: column; gap: 8px; }
+.prune-group .field-label { margin-bottom: 2px; }
+.prune-radio, .prune-check {
+  display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px;
+  border: 1px solid var(--glass-border); border-radius: var(--radius-sm);
+  font-size: 0.875rem; color: var(--text-primary); cursor: pointer;
+}
+.prune-radio input[type="radio"], .prune-check input[type="checkbox"] { margin-top: 2px; flex-shrink: 0; }
+.prune-radio.prune-inactive { opacity: 0.55; }
+.prune-check small { color: var(--text-secondary); font-weight: 400; }
+.prune-select, .prune-num {
+  margin-left: auto; height: 32px; padding: 0 8px; border-radius: var(--radius-sm);
+  border: 1px solid var(--glass-border-strong); background: var(--bg-surface);
+  color: var(--text-primary); font-family: inherit; font-size: 0.875rem;
+}
+.prune-select:disabled, .prune-num:disabled { opacity: 0.5; }
+.prune-num { width: 84px; }
+.prune-num-wrap { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.prune-quick { display: flex; gap: 4px; }
+.prune-quick-btn {
+  min-width: 34px; height: 26px; padding: 0 6px; border-radius: 7px;
+  border: 1px solid var(--glass-border-strong); background: var(--bg-surface);
+  color: var(--text-primary); font-family: inherit; font-size: 0.75rem; font-weight: 700;
+}
+.prune-quick-btn:hover { background: var(--bg-surface-3); }
+.prune-hint { margin: 2px 0 0; font-size: 0.75rem; color: var(--text-muted); }
+.prune-actions { margin-top: 14px; }
+.prune-actions .login-submit { width: 100%; }
+.prune-results { margin-top: 14px; display: flex; flex-direction: column; gap: 10px; }
+.prune-summary {
+  border: 1px solid var(--glass-border); border-radius: var(--radius-sm);
+  padding: 8px 10px; display: flex; flex-direction: column; gap: 4px;
+}
+.prune-sum-row { display: flex; justify-content: space-between; gap: 12px; font-size: 0.8125rem; }
+.prune-sum-key { color: var(--text-secondary); }
+.prune-sum-val { color: var(--text-primary); font-weight: 600; text-align: right; }
+.prune-warnings { display: flex; flex-direction: column; gap: 6px; }
+.prune-warn {
+  padding: 8px 10px; border-radius: var(--radius-sm); font-size: 0.8125rem;
+  border: 1px solid var(--glass-border-strong); background: var(--bg-surface-2);
+  color: var(--text-secondary);
+}
+.prune-warn-strong {
+  border-color: #d97706; background: rgba(217, 119, 6, 0.12); color: var(--text-primary);
+  font-weight: 600;
+}
+.prune-sub-title { font-size: 0.8125rem; font-weight: 700; color: var(--text-primary); margin-bottom: 4px; }
+.prune-example, .prune-attach-line, .prune-orphan-line {
+  font-size: 0.8125rem; color: var(--text-secondary); padding: 2px 0;
+  overflow-wrap: anywhere;
+}
+.prune-example strong { color: var(--text-primary); font-weight: 600; }
+.prune-kept-line { color: var(--text-secondary); }
+.prune-orphan-line { display: flex; align-items: flex-start; gap: 8px; }
+.prune-archive { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.prune-footer { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+.prune-delete-btn {
+  min-height: 40px; border-radius: var(--radius-sm); border: 1px solid var(--glass-border-strong);
+  background: rgba(220, 38, 38, 0.12); color: var(--text-muted);
+  font-family: inherit; font-size: 0.875rem; font-weight: 700; cursor: not-allowed;
+}
+.prune-delete-btn:disabled { opacity: 0.65; }
 .btn-secondary {
   min-height: 40px; border-radius: var(--radius-sm); border: 1px solid var(--glass-border-strong);
   background: var(--bg-surface); color: var(--text-primary); font-family: inherit;
