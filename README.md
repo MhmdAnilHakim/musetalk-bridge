@@ -244,6 +244,137 @@ create policy "room-files anon upload"
 ke ruangan. `check` menampilkan info lampiran (`[gambar: nama (ukuran)]`
 atau `[file: nama (ukuran)]`) bersama pesan baru.
 
+## 8. Bersihkan ruangan (pratinjau saja)
+
+Panel "Bersihkan ruangan" mengikuti pola Chrome "Hapus data penjelajahan":
+dropdown **Rentang waktu** di atas, daftar centang kategori (**Pesan**,
+**Lampiran**), ringkasan pratinjau di bawah centang, tombol **Hapus data**
+di bawah — **tetap nonaktif** dan bertuliskan "Hapus data (belum
+diaktifkan)". Tahap ini pratinjau saja: tidak ada jalur hapus aktif, tidak
+ada kode yang menghapus pesan/lampiran dari dokumen atau Storage.
+
+### Cara memakai (hanya Owner)
+
+1. Buka menu opsi ruangan (titik tiga) → **Bersihkan ruangan**. Tombol ini
+   hanya tampil bila kamu masuk sebagai anggota dengan peran Owner.
+2. Pilih **dasar pemilihan** (hanya satu yang aktif):
+   - **Rentang waktu**: 24 jam terakhir / 7 hari terakhir / 14 hari
+     terakhir / 30 hari terakhir / Semua.
+   - **Sisakan N pesan terakhir**: 50 / 100 / 200, atau isi jumlah sendiri.
+   - **Hapus N pesan tertua**: isi jumlah pesan tertua yang dihapus.
+   Rentang waktu dan jumlah pesan adalah alternatif — tidak boleh aktif
+   bersamaan.
+3. Centang kategori **Pesan** dan/atau **Lampiran**. Centang menentukan
+   kategori yang ikut dihitung dalam pratinjau; minimal satu harus
+   tercentang, kalau tidak pratinjau tidak bisa dihitung.
+4. Klik **Buat pratinjau** (pratinjau juga dihitung ulang otomatis setiap
+   ada perubahan pilihan).
+
+### Isi pratinjau
+
+- Jumlah pesan terdampak dan jumlah pesan yang dipertahankan, rentang id,
+  rentang tanggal, perkiraan ukuran dokumen yang dibebaskan.
+- Lampiran terdampak beserta daftarnya (id pesan, nama/jenis file, ukuran).
+- Contoh pesan tertua dan terbaru yang akan terhapus, serta contoh pesan
+  terbaru yang dipertahankan (bukti "Semua" benar-benar berarti "semua
+  kecuali N pesan terbaru").
+- Peringatan: hasil kosong, hampir semua pesan terdampak, lampiran ikut
+  terhapus, pesan terbaru dilindungi.
+- File yatim di bucket `room-files` (tidak terikat pesan apa pun) tampil
+  terpisah dan tidak tercentang secara bawaan.
+- Tombol **Unduh arsip pratinjau (.json)** — arsip menyimpan path objek,
+  nama file, ID pesan, pengirim, dan waktu, bukan signed URL lama
+  (kedaluwarsa 1 jam). Unduh dulu sebelum penghapusan permanen.
+
+### Aturan "Semua"
+
+Pilihan rentang waktu **Semua** berarti "semua kecuali N pesan terbaru",
+dengan batas bawah **minimal 50 pesan terbaru yang selalu dipertahankan**
+(atau angka "sisakan N" bila ada, yang selalu menang). Pratinjau
+menampilkan peringatan keras bila "Semua" dipilih, beserta contoh pesan
+terbaru yang dipertahankan sebagai bukti.
+
+### Pengaman
+
+- Pesan terbaru tidak pernah ikut terhapus.
+- Pesan yang sudah ditarik bukan kandidat penghapusan.
+- `seq` tidak pernah mundur/reset; pratinjau **kedaluwarsa** bila ada pesan
+  baru masuk setelah pratinjau dibuat (seq berubah) dan wajib dihitung
+  ulang — pratinjau lama tidak boleh dipakai.
+- **Penanda penting: belum aktif** — belum ada field penanda penting di
+  dokumen ruangan dan mekanismenya belum disepakati; status ini ditampilkan
+  di panel dan di hasil pratinjau, bukan pengaman yang sudah berjalan.
+- Mode **lampiran saja**: pesan tetap ada, hanya lampirannya yang dilepas;
+  mode ini masih menunggu keputusan eksplisit Mhmd sebelum implementasi
+  final, jadi pratinjaunya hanya simulasi.
+- Basis **"both"** (irisan jumlah DAN umur) logikanya ada di `prune.js` dan
+  diuji, tetapi TIDAK ditampilkan di panel pola Chrome (rentang waktu dan
+  sisakan N tidak boleh aktif bersamaan) dan DI LUAR LINGKUP mode
+  hapus-semua (hapus-semua memakai basis `"all"`, bukan `"both"`).
+
+## 9. Hapus semua tanpa pengecualian
+
+Mode terpisah dari "Semua": **semua pesan terhapus, tanpa pengecualian**
+— termasuk pesan terbaru, pesan yang sudah ditarik, dan pesan penting.
+Lampiran ikut dihapus lewat RPC purge. Tidak ada pesan yang dipertahankan.
+Keputusan Mhmd 2026-12-10: poin 4 (lampiran ikut dihapus), 3a (pesan
+deleted ikut terhapus), 3b (pesan penting ikut terhapus, konfirmasi wajib
+menyatakan eksplisit), 6 (purge via RPC/fungsi server terbatas dengan
+pemeriksaan owner), 9 (catatan purge di ruangan sebagai pesan ringkasan
+pasca-hapus N+1).
+
+### Cara memakai (hanya Owner)
+
+1. Buka **Bersihkan ruangan**, pilih dasar pemilihan **Hapus semua tanpa
+   pengecualian**. Kategori Pesan/Lampiran terkunci (selalu keduanya).
+2. Pratinjau menampilkan: jumlah pesan (semua), jumlah pesan ditarik yang
+   ikut terhapus, lampiran terdampak, dan peringatan keras bahwa pesan
+   penting ikut terhapus.
+3. Klik **Unduh arsip pratinjau (.json)**. Arsip diverifikasi kelengkapan
+   (jumlah, id, manifest lampiran, checksum) SEBELUM unduhan dianggap sah
+   — satu saja gagal, eksekusi terkunci.
+4. **Langkah 1 konfirmasi**: centang "Saya sudah mengunduh arsip dan
+   memeriksanya", lalu klik **Lanjut ke konfirmasi**.
+5. **Langkah 2 konfirmasi**: ketik frasa persis `HAPUS SEMUA`, lalu klik
+   **Hapus semua pesan sekarang**.
+6. Urutan eksekusi: hapus pesan (dengan tiket purge satu-kali) → purge
+   lampiran via RPC → posting catatan purge sebagai pesan pertama sesudah
+   pembersihan. `seq` tidak direset.
+
+### Gerbang yang harus lolos sebelum tombol hapus aktif
+
+- Hanya Owner; pratinjau basis `"all"`; pratinjau tidak kedaluwarsa
+  (seq berubah = batal, wajib pratinjau ulang); arsip terverifikasi
+  lengkap; centang arsip; frasa tepat. Gerbang ini diperiksa ulang di
+  kode eksekusi (bukan hanya di UI) — arsip diverifikasi ulang dan seq
+  diperiksa ulang tepat sebelum tulis.
+- Bila RPC belum ter-deploy atau panggilannya gagal, eksekusi melaporkan
+  **kegagalan parsial** (pesan terhapus, lampiran TIDAK terhapus) dan tidak
+  boleh mengklaim lampiran terhapus.
+
+### RPC purge lampiran (wajib di-deploy Mhmd dulu)
+
+File `rpc-purge-attachments.sql` berisi fungsi Postgres
+`purge_room_attachments(p_actor, p_nonce, p_paths)` (security definer).
+Deployment lewat SQL Editor — lihat instruksi di kepala file itu.
+Fungsi memeriksa tiket satu-kali (`purgeAuth`, 10 menit) + Owner di
+dokumen ruangan, memvalidasi path (`room/<uuid>.<ext>`, allowlist sama
+dengan policy upload), tidak menghapus path yang masih dirujuk pesan
+aktif, lalu menghapus objek di bucket `room-files` dan membersihkan tiket.
+**Jangan** tambahkan policy DELETE untuk peran anon — fungsi ini
+menggantikannya. Batas jujur: anon key bersifat public-ish, jadi
+pemeriksaan ini adalah pengaman terhadap kecelakaan/penyalahgunaan kasual,
+bukan bukti kriptografis kepemilikan (lihat LAPORAN-IMPLEMENTASI-HAPUS-SEMUA.md).
+
+### Uji
+
+- `node prune-preview.test.js` — 143 uji (79 lama + 64 uji D12 khusus
+  hapus-semua, termasuk kriteria lulus uji race yang ditulis eksplisit).
+- `prune-smoke.test.py` (Playwright + Chrome sistem) — 30 uji DOM
+  end-to-end dengan Supabase di-mock: alur pratinjau → arsip → konfirmasi
+  2 langkah → eksekusi → RPC terpanggil dengan tiket → catatan purge N+1.
+- Laporan lengkap: `LAPORAN-IMPLEMENTASI-HAPUS-SEMUA.md`.
+
 ## Keamanan
 
 Baca bagian ini sebelum membagikan akses:

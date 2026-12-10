@@ -42,6 +42,35 @@ const attachInput = document.getElementById("attach-input");
 const attachBar = document.getElementById("attach-bar");
 const attachBarText = document.getElementById("attach-bar-text");
 const attachCancel = document.getElementById("attach-cancel");
+const menuPrune = document.getElementById("menu-prune");
+const pruneModal = document.getElementById("prune-modal");
+const pruneRange = document.getElementById("prune-range");
+const pruneKeepCount = document.getElementById("prune-keep-count");
+const pruneOldestCount = document.getElementById("prune-oldest-count");
+const pruneCatMessages = document.getElementById("prune-cat-messages");
+const pruneCatAttachments = document.getElementById("prune-cat-attachments");
+const pruneBuildBtn = document.getElementById("prune-build-btn");
+const pruneResults = document.getElementById("prune-results");
+const pruneStale = document.getElementById("prune-stale");
+const pruneStaleSeq = document.getElementById("prune-stale-seq");
+const pruneSummary = document.getElementById("prune-summary");
+const pruneWarnings = document.getElementById("prune-warnings");
+const pruneExamples = document.getElementById("prune-examples");
+const pruneKept = document.getElementById("prune-kept");
+const pruneAttachList = document.getElementById("prune-attach-list");
+const pruneOrphansBox = document.getElementById("prune-orphans");
+const pruneArchiveBtn = document.getElementById("prune-archive-btn");
+const pruneDeleteBtn = document.getElementById("prune-delete-btn");
+const pruneDeleteAllNote = document.getElementById("prune-deleteall-note");
+const pruneConfirm = document.getElementById("prune-confirm");
+const pruneConfirmImpact = document.getElementById("prune-confirm-impact");
+const pruneArchiveCheck = document.getElementById("prune-archive-check");
+const pruneConfirmNext = document.getElementById("prune-confirm-next");
+const pruneConfirmStep2 = document.getElementById("prune-confirm-step2");
+const pruneConfirmPhrase = document.getElementById("prune-confirm-phrase");
+const pruneExecuteBtn = document.getElementById("prune-execute-btn");
+const pruneConfirmCancel = document.getElementById("prune-confirm-cancel");
+const pruneExecuteResult = document.getElementById("prune-execute-result");
 const sendBtn = document.querySelector("#send-form .send-btn");
 
 const REACTION_EMOJIS = ["👍", "❤️", "😂", "🔥", "🎉", "👀", "💯", "🙏"];
@@ -80,6 +109,19 @@ const ATTACH_ALLOWED_EXTS = [
 const ATTACH_SIGNED_URL_TTL_SECONDS = 3600; // 1 jam
 const ATTACH_SIGN_REFRESH_MS = 5 * 60 * 1000; // buat ulang bila kedaluwarsa < 5 menit
 const ATTACH_SIGN_PREFIX = "/storage/v1/object/sign/room-files/room/";
+
+// Hapus semua (D1–D12): mode "Hapus semua tanpa pengecualian" (basis "all").
+// - Frasa konfirmasi langkah 2 (harus diketik persis).
+// - RPC purge lampiran: fungsi Postgres `purge_room_attachments` (lihat
+//   rpc-purge-attachments.sql). BELUM ter-deploy = panggilan gagal dan
+//   eksekusi melaporkan kegagalan parsial; JANGAN klaim lampiran terhapus.
+// - Tiket purge satu-kali (purgeAuth) ditulis bersamaan dengan penghapusan
+//   pesan; RPC memeriksa tiket + Owner di dokumen ruangan. Batasnya jujur:
+//   anon key bersifat public-ish, jadi ini pengaman terhadap kecelakaan /
+//   penyalahgunaan kasual, bukan bukti kriptografis kepemilikan.
+const PURGE_RPC_FUNCTION = "purge_room_attachments";
+const PURGE_CONFIRM_PHRASE = "HAPUS SEMUA";
+const PURGE_TICKET_TTL_MS = 10 * 60 * 1000; // tiket hidup 10 menit
 
 let pendingAttachment = null;
 const signedUrlCache = new Map();
@@ -947,6 +989,9 @@ function render(doc) {
   else chatViewport.scrollTop = previousScrollTop;
   rememberRead(currentMessages);
   renderSearchResults();
+  // Tombol "Bersihkan ruangan" hanya untuk Owner (Mhmd).
+  menuPrune.hidden = !isOwner();
+  if (!pruneModal.hidden && prunePreview) checkPruneStale();
 }
 
 function setReplyTo(message) {
@@ -1188,6 +1233,671 @@ async function maybeTouchLastSeen(doc) {
   }
 }
 
+// ---- Bersihkan ruangan (panel "Bersihkan", pola Chrome) ----
+// Perhitungan pratinjau murni ada di prune.js (window.PrunePreview).
+// Pembersihan SEBAGIAN (rentang waktu / sisakan N / N tertua) tetap
+// PRATINJAU SAJA: tombol "Hapus data (belum diaktifkan)" nonaktif tanpa
+// handler dan tidak terhubung ke jalur hapus apa pun.
+// Mode "Hapus semua tanpa pengecualian" (basis "all") PUNYA jalur eksekusi:
+//   pratinjau basis "all" -> unduh + verifikasi arsip (gerbang keras) ->
+//   konfirmasi 2 langkah (centang arsip + ketik "HAPUS SEMUA") ->
+//   executeDeleteAll(): hapus pesan via jalur tulis (dengan tiket
+//   purgeAuth) -> purge lampiran via RPC -> posting catatan purge N+1.
+// Tombol eksekusi hanya aktif bila SEMUA gerbang lolos (Owner + pratinjau
+// tidak kedaluwarsa + arsip terverifikasi + centang arsip + frasa tepat).
+let prunePreview = null;
+let pruneOrphans = null; // null = belum dimuat / gagal dimuat
+let pruneOrphansStatus = "";
+// State gerbang hapus-semua: direset tiap kali pratinjau dihitung ulang
+// atau modal dibuka (pratinjau baru = gerbang harus dilewati dari awal).
+let pruneArchiveState = null; // {archive, checksum, name, downloadedAt, verified}
+let pruneConfirmStep = 0; // 0 = belum konfirmasi, 1 = langkah 1, 2 = langkah 2
+let pruneExecuting = false;
+
+function isOwner() {
+  return Boolean(config && currentMembers.some(
+    (member) => member && member.name === config.name && member.role === "Owner"
+  ));
+}
+
+function pruneSelectedBasis() {
+  const checked = document.querySelector('input[name="prune-basis"]:checked');
+  return checked ? checked.value : "age";
+}
+
+function updatePruneBasisUI() {
+  const basis = pruneSelectedBasis();
+  pruneRange.disabled = basis !== "age";
+  pruneKeepCount.disabled = basis !== "keep";
+  pruneOldestCount.disabled = basis !== "oldest";
+  // Mode hapus-semua (basis "all") selalu pesan + lampiran (keputusan
+  // Mhmd 6): kategori tidak bisa diubah untuk mode ini.
+  const deleteAll = basis === "all";
+  pruneCatMessages.disabled = deleteAll;
+  pruneCatAttachments.disabled = deleteAll;
+  for (const label of document.querySelectorAll(".prune-radio")) {
+    const input = label.querySelector('input[type="radio"]');
+    label.classList.toggle("prune-inactive", Boolean(input) && input.value !== basis);
+  }
+  pruneDeleteAllNote.hidden = !deleteAll;
+}
+
+function readPruneOptions() {
+  const basis = pruneSelectedBasis();
+  if (basis === "all") {
+    // Hapus semua tanpa pengecualian: selalu pesan + lampiran (mode "both"),
+    // tidak lewat jalur minKeep / rentang waktu / jumlah pesan.
+    return { basis: "all", ageDays: null, keepCount: 0, oldestCount: 0, mode: "both" };
+  }
+  const rangeVal = pruneRange.value;
+  const clampNum = (value, fallback) => {
+    const n = Math.floor(Number(value) || fallback);
+    return Math.max(1, Math.min(10000, n));
+  };
+  const catMessages = pruneCatMessages.checked;
+  const catAttachments = pruneCatAttachments.checked;
+  const mode = catMessages && catAttachments ? "both"
+    : catMessages ? "messages"
+    : catAttachments ? "attachments" : "none";
+  return {
+    basis,
+    ageDays: rangeVal === "all" ? null : Number(rangeVal),
+    keepCount: clampNum(pruneKeepCount.value, 100),
+    oldestCount: clampNum(pruneOldestCount.value, 50),
+    mode
+  };
+}
+
+function pruneSummaryRow(label, value) {
+  const row = document.createElement("div");
+  row.className = "prune-sum-row";
+  const key = document.createElement("span");
+  key.className = "prune-sum-key";
+  key.textContent = label;
+  const val = document.createElement("span");
+  val.className = "prune-sum-val";
+  val.textContent = value;
+  row.append(key, val);
+  return row;
+}
+
+function pruneFormatDate(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "-";
+  return d.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }) +
+    " " + d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }).replace(":", ".");
+}
+
+function renderPruneResults(preview) {
+  pruneResults.hidden = false;
+  pruneSummary.replaceChildren();
+  pruneWarnings.replaceChildren();
+  pruneExamples.replaceChildren();
+  pruneKept.replaceChildren();
+  pruneAttachList.replaceChildren();
+
+  const basisLabel = preview.basis === "all" ? "Hapus semua tanpa pengecualian"
+    : preview.basis === "age"
+    ? (preview.ageDays === null ? "Rentang waktu: Semua" : `Rentang waktu: ${preview.ageDays} hari terakhir`)
+    : preview.basis === "keep" ? `Sisakan ${preview.keepCount} pesan terakhir`
+    : preview.basis === "oldest" ? `Hapus ${preview.oldestCount} pesan tertua`
+    : "Jumlah DAN umur";
+  const modeLabel = preview.mode === "both" ? "Pesan + lampiran"
+    : preview.mode === "messages" ? "Pesan saja"
+    : preview.mode === "attachments" ? "Lampiran saja" : "Tidak ada kategori";
+  pruneSummary.append(
+    pruneSummaryRow("Dasar pemilihan", basisLabel),
+    pruneSummaryRow("Kategori", modeLabel),
+    pruneSummaryRow("Pesan terdampak", `${preview.affectedCount} dari ${preview.totalMessages} pesan`),
+    pruneSummaryRow("Pesan dipertahankan", `${preview.keptCount} pesan`),
+    pruneSummaryRow("Rentang id", preview.idRange ? `${preview.idRange.min} – ${preview.idRange.max}` : "-"),
+    pruneSummaryRow("Rentang tanggal", preview.dateRange
+      ? `${pruneFormatDate(preview.dateRange.from)} – ${pruneFormatDate(preview.dateRange.to)}` : "-"),
+    pruneSummaryRow("Perkiraan ukuran dibebaskan", formatBytes(preview.freedBytes)),
+    pruneSummaryRow("Lampiran terdampak", `${preview.affectedAttachCount} file (${formatBytes(preview.freedAttachBytes)})`),
+    pruneSummaryRow("Penanda penting", preview.markerStatus)
+  );
+  if (preview.basis === "all") {
+    pruneSummary.append(
+      pruneSummaryRow("Pesan ditarik ikut terhapus", `${preview.deletedIncludedCount} pesan (keputusan 3a)`),
+      pruneSummaryRow("Pesan penting", "Ikut terhapus — dinyatakan eksplisit di konfirmasi (keputusan 3b)"),
+      pruneSummaryRow("Penghapusan lampiran", "Via RPC purge, fungsi server terbatas (keputusan 6)")
+    );
+  }
+
+  for (const warning of preview.warnings) {
+    const box = document.createElement("div");
+    box.className = `prune-warn${warning.code === "semua" || warning.code === "almost-all" || warning.code === "delete-all" || warning.code === "delete-all-important" ? " prune-warn-strong" : ""}`;
+    box.textContent = warning.text;
+    pruneWarnings.append(box);
+  }
+
+  if (preview.examples.oldest || preview.examples.newest) {
+    const title = document.createElement("div");
+    title.className = "prune-sub-title";
+    title.textContent = "Contoh pesan yang akan terhapus:";
+    pruneExamples.append(title);
+    for (const [label, example] of [["Tertua", preview.examples.oldest], ["Terbaru", preview.examples.newest]]) {
+      if (!example) continue;
+      const line = document.createElement("div");
+      line.className = "prune-example";
+      const head = document.createElement("strong");
+      head.textContent = `${label} (#${example.id}, ${example.from || "Tanpa nama"}${example.ts ? ", " + pruneFormatDate(example.ts) : ""}): `;
+      line.append(head, document.createTextNode(example.text || "(tanpa teks)"));
+      pruneExamples.append(line);
+    }
+  }
+
+  // Bukti pesan yang DIPERTAHANKAN (kriteria Muninn 670 butir 3): untuk
+  // "Semua", ini membuktikan "semua kecuali N pesan terbaru".
+  if (preview.keptExamples.oldest || preview.keptExamples.newest) {
+    const title = document.createElement("div");
+    title.className = "prune-sub-title";
+    title.textContent = preview.semuaSelected
+      ? `Bukti "Semua": pesan terbaru yang dipertahankan (${preview.keptCount} pesan):`
+      : "Contoh pesan yang dipertahankan:";
+    pruneKept.append(title);
+    for (const [label, example] of [["Tertua yang dipertahankan", preview.keptExamples.oldest], ["Terbaru yang dipertahankan", preview.keptExamples.newest]]) {
+      if (!example) continue;
+      const line = document.createElement("div");
+      line.className = "prune-example prune-kept-line";
+      const head = document.createElement("strong");
+      head.textContent = `${label} (#${example.id}, ${example.from || "Tanpa nama"}${example.ts ? ", " + pruneFormatDate(example.ts) : ""}): `;
+      line.append(head, document.createTextNode(example.text || "(tanpa teks)"));
+      pruneKept.append(line);
+    }
+  }
+
+  if (preview.affectedAttachments.length > 0) {
+    const title = document.createElement("div");
+    title.className = "prune-sub-title";
+    title.textContent = "Lampiran terdampak:";
+    pruneAttachList.append(title);
+    for (const attach of preview.affectedAttachments) {
+      const line = document.createElement("div");
+      line.className = "prune-attach-line";
+      line.textContent = `#${attach.messageId} — ${attach.name} (${attach.type || attach.mime || "file"}${attach.size ? ", " + formatBytes(attach.size) : ""})`;
+      pruneAttachList.append(line);
+    }
+  }
+
+  pruneArchiveBtn.disabled = preview.affectedCount === 0;
+  // Bagian konfirmasi hanya untuk mode hapus-semua yang berisi pesan.
+  pruneConfirm.hidden = !(preview.basis === "all" && preview.affectedCount > 0);
+  if (!pruneConfirm.hidden) renderPruneConfirmImpact();
+  updatePruneConfirmUI();
+  checkPruneStale();
+}
+
+function updatePruneBuildBtn() {
+  // Pratinjau tidak bisa dihitung bila kedua kategori tidak tercentang
+  // (kriteria Muninn 670 butir 2).
+  pruneBuildBtn.disabled = readPruneOptions().mode === "none";
+}
+
+function computeAndRenderPrunePreview() {
+  if (!config || !currentDoc) return;
+  const opts = readPruneOptions();
+  if (opts.mode === "none") {
+    prunePreview = null;
+    pruneResults.hidden = true;
+    setError("Pilih minimal satu kategori (Pesan dan/atau Lampiran) untuk menghitung pratinjau.");
+    return;
+  }
+  // Pratinjau baru = semua gerbang hapus-semua direset (arsip + konfirmasi
+  // harus dilewati dari awal untuk pratinjau yang baru ini).
+  resetPruneConfirmState();
+  if (opts.basis === "all") {
+    // Basis "all" TIDAK lewat jalur minKeep (hindari jebakan minKeep:0
+    // yang diam-diam menjadi 50) — computePreview mengabaikan minKeep
+    // untuk basis ini; mode dipaksa "both" oleh readPruneOptions.
+    prunePreview = PrunePreview.computePreview(currentMessages, {
+      mode: "both", basis: "all", seq: currentDoc.seq, nowMs: Date.now()
+    });
+  } else {
+    // minKeep 50 = batas bawah "Semua" (Muninn 660): minimal 50 pesan terbaru
+    // selalu dipertahankan.
+    prunePreview = PrunePreview.computePreview(currentMessages, {
+      ...opts, seq: currentDoc.seq, nowMs: Date.now(), minKeep: 50
+    });
+  }
+  renderPruneResults(prunePreview);
+}
+
+function checkPruneStale() {
+  if (!prunePreview || !currentDoc) {
+    pruneStale.hidden = true;
+    return;
+  }
+  const stale = PrunePreview.isStale(prunePreview, currentDoc.seq);
+  pruneStale.hidden = !stale;
+  if (stale) {
+    pruneStaleSeq.textContent = `seq ${prunePreview.seqAtPreview} → ${currentDoc.seq}`;
+  }
+  // Pratinjau kedaluwarsa = semua gerbang eksekusi ikut terkunci.
+  updatePruneConfirmUI();
+}
+
+async function listBucketFiles() {
+  const response = await fetch(`${config.url}/storage/v1/object/list/room-files`, {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({ prefix: "room/", limit: 1000 })
+  });
+  if (!response.ok) throw new Error(await readError(response));
+  const body = await response.json();
+  if (!Array.isArray(body)) throw new Error("Daftar bucket tidak dikenali.");
+  return body.map((item) => ({
+    path: String(item.name || ""),
+    size: Number((item.metadata && item.metadata.size) || 0)
+  })).filter((item) => item.path);
+}
+
+function renderPruneOrphans() {
+  pruneOrphansBox.replaceChildren();
+  const title = document.createElement("div");
+  title.className = "prune-sub-title";
+  title.textContent = "File yatim di bucket room-files (tidak terikat pesan apa pun):";
+  pruneOrphansBox.append(title);
+  if (pruneOrphans === null) {
+    const note = document.createElement("div");
+    note.className = "prune-hint";
+    note.textContent = pruneOrphansStatus ||
+      "Daftar file yatim tidak dapat dimuat (Storage tidak terjangkau / izin tidak cukup). " +
+      "Pratinjau tetap memakai field attach di dokumen ruangan sebagai sumber kebenaran.";
+    pruneOrphansBox.append(note);
+    return;
+  }
+  if (pruneOrphans.length === 0) {
+    const note = document.createElement("div");
+    note.className = "prune-hint";
+    note.textContent = "Tidak ada file yatim — semua file di bucket terikat ke pesan.";
+    pruneOrphansBox.append(note);
+    return;
+  }
+  const note = document.createElement("div");
+  note.className = "prune-hint";
+  note.textContent = "File yatim tidak tercentang secara bawaan dan tidak ikut dihitung dalam pratinjau di atas.";
+  pruneOrphansBox.append(note);
+  for (const file of pruneOrphans) {
+    const label = document.createElement("label");
+    label.className = "prune-orphan-line";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.disabled = true; // pratinjau saja: yatim tidak bisa dicentang/dihapus di tahap ini
+    const text = document.createElement("span");
+    text.textContent = `${file.path}${file.size ? " (" + formatBytes(file.size) + ")" : ""}`;
+    label.append(box, text);
+    pruneOrphansBox.append(label);
+  }
+}
+
+async function loadPruneOrphans() {
+  pruneOrphans = null;
+  pruneOrphansStatus = "Memuat daftar file bucket...";
+  renderPruneOrphans();
+  try {
+    const files = await listBucketFiles();
+    const attachPaths = currentMessages
+      .filter((m) => m.attach && m.attach.path)
+      .map((m) => m.attach.path);
+    pruneOrphans = PrunePreview.findOrphans(attachPaths, files);
+    pruneOrphansStatus = "";
+  } catch (_) {
+    pruneOrphans = null;
+    pruneOrphansStatus = "";
+  }
+  if (!pruneModal.hidden) renderPruneOrphans();
+}
+
+function downloadPruneArchive() {
+  if (!prunePreview || prunePreview.affectedCount === 0) {
+    setError("Belum ada pratinjau berisi pesan terdampak untuk diarsipkan.");
+    return;
+  }
+  const archive = PrunePreview.buildArchive(prunePreview, currentMessages);
+  // Gerbang arsip keras (D6): verifikasi kelengkapan SEBELUM unduhan
+  // dianggap sah. Satu saja gagal = tidak ada unduhan, tidak ada eksekusi.
+  const check = PrunePreview.verifyArchive(archive, prunePreview);
+  if (!check.ok) {
+    pruneArchiveState = null;
+    updatePruneConfirmUI();
+    setError("Arsip tidak lengkap: " + check.failures.join("; ") + ". Pratinjau tidak boleh dieksekusi.");
+    return;
+  }
+  const name = `musetalk-bridge-arsip-${prunePreview.basis === "all" ? "hapus-semua" : "pratinjau"}-seq${prunePreview.seqAtPreview}.json`;
+  const blob = new Blob([JSON.stringify(archive, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  pruneArchiveState = {
+    archive,
+    checksum: archive.checksum,
+    name,
+    downloadedAt: new Date().toISOString(),
+    verified: true
+  };
+  setStatus("Arsip pratinjau diunduh dan terverifikasi lengkap.");
+  if (!pruneConfirm.hidden) renderPruneConfirmImpact();
+  updatePruneConfirmUI();
+}
+
+// ---- Konfirmasi 2 langkah + eksekusi hapus-semua (basis "all") ----
+
+function resetPruneConfirmState() {
+  pruneArchiveState = null;
+  pruneConfirmStep = 0;
+  pruneArchiveCheck.checked = false;
+  pruneConfirmPhrase.value = "";
+  pruneConfirmStep2.hidden = true;
+  pruneExecuteResult.hidden = true;
+  pruneExecuteResult.replaceChildren();
+}
+
+function renderPruneConfirmImpact() {
+  pruneConfirmImpact.replaceChildren();
+  if (!prunePreview) return;
+  pruneConfirmImpact.append(
+    pruneSummaryRow("Yang akan terhapus", `${prunePreview.affectedCount} pesan (semua, tanpa pengecualian)`),
+    pruneSummaryRow("Termasuk pesan ditarik", `${prunePreview.deletedIncludedCount} pesan (keputusan 3a)`),
+    pruneSummaryRow("Pesan penting", "Ikut terhapus (keputusan 3b)"),
+    pruneSummaryRow("Lampiran", `${prunePreview.affectedAttachCount} file (${formatBytes(prunePreview.freedAttachBytes)}) — via RPC purge`),
+    pruneSummaryRow("Arsip", pruneArchiveState && pruneArchiveState.verified
+      ? `Terverifikasi (${pruneArchiveState.name}, checksum ${pruneArchiveState.checksum})`
+      : "Belum terverifikasi — unduh arsip dulu"),
+    pruneSummaryRow("Seq pratinjau", String(prunePreview.seqAtPreview))
+  );
+}
+
+// Gerbang tombol konfirmasi/eksekusi. Langkah 1 butuh: Owner + pratinjau
+// hapus-semua + tidak kedaluwarsa + arsip terverifikasi + centang arsip.
+// Langkah 2 (tombol hapus) butuh semuanya + langkah 1 selesai + frasa tepat.
+function updatePruneConfirmUI() {
+  if (!pruneConfirm || pruneConfirm.hidden) return;
+  const isAll = Boolean(prunePreview && prunePreview.basis === "all");
+  const stale = !prunePreview || !currentDoc ||
+    PrunePreview.isStale(prunePreview, currentDoc.seq);
+  const archiveOk = Boolean(pruneArchiveState && pruneArchiveState.verified);
+  const archiveChecked = pruneArchiveCheck.checked;
+  const gatesOk = isOwner() && isAll && !stale && archiveOk && archiveChecked;
+  pruneConfirmNext.disabled = !gatesOk || pruneExecuting || pruneConfirmStep !== 0;
+  const phraseOk = pruneConfirmPhrase.value === PURGE_CONFIRM_PHRASE;
+  pruneExecuteBtn.disabled = !gatesOk || pruneExecuting ||
+    pruneConfirmStep !== 2 || !phraseOk;
+}
+
+// Panggil RPC purge lampiran (POST /rest/v1/rpc/purge_room_attachments).
+// Gagal (fungsi belum ter-deploy, tiket tidak cocok, jaringan) -> throw;
+// pemanggil WAJIB melaporkannya sebagai kegagalan parsial, bukan sukses.
+async function callPurgeRpc({ actor, nonce, paths }) {
+  let response;
+  try {
+    response = await fetch(`${config.url}/rest/v1/rpc/${PURGE_RPC_FUNCTION}`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({ p_actor: actor, p_nonce: nonce, p_paths: paths })
+    });
+  } catch (_) {
+    throw new Error("Server Supabase tidak terjangkau saat memanggil RPC purge.");
+  }
+  if (!response.ok) throw new Error(await readError(response));
+  const body = await response.json();
+  if (!body || typeof body !== "object") {
+    throw new Error("RPC purge mengembalikan jawaban yang tidak dikenali.");
+  }
+  return body;
+}
+
+// Posting catatan purge sebagai pesan ruangan SETELAH penghapusan,
+// sehingga menjadi pesan pertama sesudah pembersihan (N+1, jumlah aktual)
+// dan tidak ikut terhapus (keputusan 9).
+async function postPurgeLog(logText) {
+  const random = Math.floor(Math.random() * 0xffffff).toString(16).padStart(6, "0");
+  const message = {
+    id: 0,
+    from: config.name,
+    to: "semua",
+    kind: "chat",
+    room: "umum",
+    text: logText,
+    ts: new Date().toISOString(),
+    cid: `${config.name}-purge-${Date.now()}-${random}`
+  };
+  return writeWithRetry({ message });
+}
+
+function showPruneExecuteResult(result) {
+  pruneExecuteResult.hidden = false;
+  pruneExecuteResult.replaceChildren();
+  pruneExecuteResult.classList.toggle("prune-result-ok", result.ok === true);
+  pruneExecuteResult.classList.toggle("prune-result-partial", result.ok !== true);
+  const title = document.createElement("div");
+  title.className = "prune-sub-title";
+  title.textContent = result.ok
+    ? "Hapus semua selesai."
+    : "Hapus semua selesai SEBAGIAN / GAGAL — baca detailnya di bawah.";
+  pruneExecuteResult.append(title);
+  const rows = [
+    ["Pesan terhapus", `${result.deletedMessageCount || 0} pesan`],
+    ["Lampiran terhapus (RPC)", `${result.deletedAttachCount || 0} file`],
+    ["Status lampiran", result.rpcStatus === "ok" ? "Semua lampiran terhapus."
+      : result.rpcStatus === "none" ? "Tidak ada lampiran yang perlu dihapus."
+      : result.rpcStatus === "partial" ? "SEBAGIAN — ada file yang TIDAK terhapus (lihat catatan ruangan)."
+      : result.rpcStatus === "failed" ? "GAGAL — lampiran TIDAK terhapus. Bersihkan manual lewat dashboard."
+      : String(result.rpcStatus || "-")],
+    ["Catatan purge di ruangan", result.logPosted ? "Terkirim (pesan pertama sesudah pembersihan)." : "GAGAL terkirim — catat manual jumlah di atas."]
+  ];
+  if (result.rpcError) rows.push(["Penyebab gagal RPC", result.rpcError]);
+  if (result.error) rows.push(["Kesalahan", result.error]);
+  if (result.failedAttachPaths && result.failedAttachPaths.length > 0) {
+    rows.push(["File yang TIDAK terhapus", result.failedAttachPaths.slice(0, 5).join(", ") +
+      (result.failedAttachPaths.length > 5 ? ` (+${result.failedAttachPaths.length - 5} lagi)` : "")]);
+  }
+  for (const [label, value] of rows) {
+    pruneExecuteResult.append(pruneSummaryRow(label, value));
+  }
+}
+
+// Eksekusi hapus-semua. Urutan gerbang (rencana final 709):
+//   1. Owner + pratinjau "all" + tidak kedaluwarsa + arsip terverifikasi
+//      + centang arsip + frasa tepat (semua diperiksa ulang di sini,
+//      bukan hanya di UI — tombol bisa saja dipaksa aktif dari konsol).
+//   2. Verifikasi arsip ulang tepat sebelum eksekusi (checksum harus sama
+//      dengan yang diunduh).
+//   3. Hapus pesan via jalur tulis: apply() memeriksa ulang seq
+//      (D9 — seq berubah = lempar = tulis dibatalkan) dan menulis tiket
+//      purgeAuth bersamaan; verify() memastikan 0 id snapshot tersisa.
+//      seq TIDAK direset; anggota dan nama ruangan tidak disentuh.
+//   4. Purge lampiran via RPC (bila ada). Gagal -> kegagalan PARSIAL:
+//      pesan sudah terhapus, lampiran TIDAK terhapus — dilaporkan apa adanya.
+//   5. Posting catatan purge (N+1). Gagal posting tidak membatalkan
+//      penghapusan, tapi dilaporkan di hasil.
+async function executeDeleteAll() {
+  if (pruneExecuting || busy) return;
+  if (!isOwner()) { setError("Hapus semua hanya untuk Owner."); return; }
+  if (!prunePreview || prunePreview.basis !== "all") {
+    setError("Buat pratinjau 'Hapus semua tanpa pengecualian' dulu."); return;
+  }
+  if (prunePreview.affectedCount === 0) { setError("Tidak ada pesan untuk dihapus."); return; }
+  if (!currentDoc || PrunePreview.isStale(prunePreview, currentDoc.seq)) {
+    setError("Pratinjau kedaluwarsa — buat pratinjau ulang."); return;
+  }
+  if (!pruneArchiveState || !pruneArchiveState.verified) {
+    setError("Arsip belum terverifikasi — unduh arsip dulu."); return;
+  }
+  if (!pruneArchiveCheck.checked) { setError("Centang konfirmasi arsip dulu."); return; }
+  if (pruneConfirmPhrase.value !== PURGE_CONFIRM_PHRASE) {
+    setError("Ketik frasa konfirmasi persis: HAPUS SEMUA."); return;
+  }
+
+  pruneExecuting = true;
+  busy = true;
+  updatePruneConfirmUI();
+  setStatus("Menghapus semua pesan...", 0);
+  const seqBefore = prunePreview.seqAtPreview;
+  const snapshotIds = new Set(prunePreview.affectedIds);
+  const attachPaths = prunePreview.affectedAttachments
+    .map((a) => a.path).filter(Boolean);
+  const ticket = {
+    actor: config.name,
+    nonce: randomUuid(),
+    createdAt: new Date().toISOString()
+  };
+  let deletedMessageCount = 0;
+  let rpcStatus = "none";
+  let rpcDeleted = [];
+  let rpcSkippedReferenced = [];
+  let rpcFailedPaths = [];
+  let rpcError = "";
+  let logPosted = false;
+
+  try {
+    // Gerbang arsip keras, diperiksa ulang tepat sebelum eksekusi.
+    const archiveNow = PrunePreview.buildArchive(prunePreview, currentMessages);
+    const archiveCheck = PrunePreview.verifyArchive(archiveNow, prunePreview);
+    if (!archiveCheck.ok) {
+      throw new Error("Arsip tidak lengkap saat eksekusi: " + archiveCheck.failures.join("; "));
+    }
+    if (archiveNow.checksum !== pruneArchiveState.checksum) {
+      throw new Error("Checksum arsip berubah sejak diunduh — batalkan dan buat pratinjau ulang.");
+    }
+
+    const docAfterDelete = await writeWithRetry({
+      apply(docToUpdate) {
+        const fresh = PrunePreview.assertDeleteAllFresh(
+          prunePreview.seqAtPreview, docToUpdate.seq);
+        if (!fresh.ok) throw new Error(fresh.reason);
+        // Tiket purge satu-kali (10 menit): RPC memeriksanya sebelum
+        // menghapus file bucket. Ditulis bersamaan dengan penghapusan pesan.
+        docToUpdate.purgeAuth = {
+          actor: ticket.actor,
+          nonce: ticket.nonce,
+          createdAt: ticket.createdAt
+        };
+        const result = PrunePreview.applyDeleteAllMessages(
+          docToUpdate.messages, snapshotIds);
+        docToUpdate.messages = result.remaining;
+      },
+      verify(docToCheck) {
+        return PrunePreview.verifyDeleteAllResult(
+          normalizeDoc(docToCheck).messages, snapshotIds).ok;
+      }
+    });
+    deletedMessageCount = prunePreview.affectedCount;
+    render(docAfterDelete);
+
+    // Purge lampiran via RPC — hanya bila ada lampiran.
+    if (attachPaths.length > 0) {
+      try {
+        const rpc = await callPurgeRpc({
+          actor: ticket.actor, nonce: ticket.nonce, paths: attachPaths
+        });
+        rpcDeleted = Array.isArray(rpc.deleted) ? rpc.deleted : [];
+        rpcSkippedReferenced = Array.isArray(rpc.skipped_referenced)
+          ? rpc.skipped_referenced : [];
+        const deletedSet = new Set(rpcDeleted);
+        rpcFailedPaths = attachPaths.filter((p) =>
+          !deletedSet.has(p) && rpcSkippedReferenced.indexOf(p) === -1);
+        rpcStatus = rpcFailedPaths.length === 0 && rpcSkippedReferenced.length === 0
+          ? "ok" : "partial";
+      } catch (error) {
+        rpcStatus = "failed";
+        rpcError = error.message || String(error);
+        rpcFailedPaths = attachPaths.slice();
+      }
+    }
+
+    // Catatan purge sebagai pesan ruangan pasca-hapus (N+1, keputusan 9).
+    const logText = PrunePreview.buildPurgeLogText({
+      actor: config.name,
+      deletedMessageCount,
+      deletedAttachCount: rpcDeleted.length,
+      failedAttachPaths: rpcFailedPaths,
+      skippedReferencedPaths: rpcSkippedReferenced,
+      seqBefore,
+      archiveChecksum: pruneArchiveState.checksum,
+      archiveName: pruneArchiveState.name,
+      rpcStatus,
+      rpcError,
+      executedAt: new Date().toISOString()
+    });
+    try {
+      const docAfterLog = await postPurgeLog(logText);
+      logPosted = true;
+      render(docAfterLog);
+    } catch (error) {
+      logPosted = false;
+      setError("Pesan terhapus, tetapi catatan purge gagal terkirim: " + error.message);
+    }
+
+    const ok = rpcStatus === "ok" || rpcStatus === "none";
+    showPruneExecuteResult({
+      ok,
+      deletedMessageCount,
+      deletedAttachCount: rpcDeleted.length,
+      failedAttachPaths: rpcFailedPaths,
+      rpcStatus,
+      rpcError,
+      logPosted
+    });
+    setStatus(ok
+      ? "Hapus semua selesai."
+      : "Hapus semua selesai SEBAGIAN — lampiran tidak (sepenuhnya) terhapus. Baca detailnya.");
+    pruneConfirmStep = 0;
+    pruneConfirmStep2.hidden = true;
+  } catch (error) {
+    setStatus("");
+    setError(error.message);
+    showPruneExecuteResult({
+      ok: false,
+      deletedMessageCount,
+      deletedAttachCount: rpcDeleted.length,
+      failedAttachPaths: rpcFailedPaths,
+      rpcStatus,
+      rpcError,
+      logPosted,
+      error: error.message
+    });
+  } finally {
+    pruneExecuting = false;
+    busy = false;
+    updatePruneConfirmUI();
+  }
+}
+
+function openPruneModal() {
+  if (!isOwner()) {
+    setError("Bersihkan ruangan hanya untuk Owner.");
+    return;
+  }
+  topbarMenu.hidden = true;
+  topbarMore.setAttribute("aria-expanded", "false");
+  // Reset ke bawaan pola Chrome setiap kali dibuka.
+  document.querySelector('input[name="prune-basis"][value="age"]').checked = true;
+  pruneRange.value = "30";
+  pruneKeepCount.value = "100";
+  pruneOldestCount.value = "50";
+  pruneCatMessages.checked = true;
+  pruneCatAttachments.checked = true;
+  prunePreview = null;
+  pruneResults.hidden = true;
+  resetPruneConfirmState();
+  updatePruneBasisUI();
+  updatePruneBuildBtn();
+  pruneModal.hidden = false;
+  computeAndRenderPrunePreview();
+  loadPruneOrphans();
+}
+
+function closePruneModal() {
+  pruneModal.hidden = true;
+}
+
 async function connectAndRender() {
   const doc = await writeWithRetry(null);
   render(doc);
@@ -1402,6 +2112,7 @@ document.addEventListener("keydown", (event) => {
     searchPanel.hidden = true;
     searchToggle.setAttribute("aria-expanded", "false");
     renameModal.hidden = true;
+    pruneModal.hidden = true;
     mentionPopover.hidden = true;
     if (openEmojiMessageKey) {
       openEmojiMessageKey = null;
@@ -1448,6 +2159,67 @@ document.getElementById("menu-rename-room").addEventListener("click", () => {
   roomNameInput.focus();
   roomNameInput.select();
 });
+menuPrune.addEventListener("click", openPruneModal);
+document.getElementById("prune-close").addEventListener("click", closePruneModal);
+pruneModal.addEventListener("pointerdown", (event) => {
+  if (event.target === pruneModal) closePruneModal();
+});
+pruneBuildBtn.addEventListener("click", computeAndRenderPrunePreview);
+pruneArchiveBtn.addEventListener("click", downloadPruneArchive);
+// Konfirmasi 2 langkah hapus-semua (langkah 1: centang arsip -> lanjut;
+// langkah 2: ketik frasa -> tombol hapus). Tombol "Hapus data (belum
+// diaktifkan)" untuk pembersihan sebagian sengaja TIDAK diberi handler.
+pruneArchiveCheck.addEventListener("change", updatePruneConfirmUI);
+pruneConfirmNext.addEventListener("click", () => {
+  if (pruneConfirmNext.disabled) return;
+  pruneConfirmStep = 2;
+  pruneConfirmStep2.hidden = false;
+  updatePruneConfirmUI();
+  pruneConfirmPhrase.focus();
+});
+pruneConfirmPhrase.addEventListener("input", updatePruneConfirmUI);
+pruneConfirmCancel.addEventListener("click", () => {
+  pruneConfirmStep = 0;
+  pruneConfirmPhrase.value = "";
+  pruneConfirmStep2.hidden = true;
+  updatePruneConfirmUI();
+  pruneConfirmNext.focus();
+});
+pruneExecuteBtn.addEventListener("click", executeDeleteAll);
+for (const radio of document.querySelectorAll('input[name="prune-basis"]')) {
+  radio.addEventListener("change", () => {
+    updatePruneBasisUI();
+    computeAndRenderPrunePreview();
+  });
+}
+pruneRange.addEventListener("change", computeAndRenderPrunePreview);
+pruneCatMessages.addEventListener("change", () => {
+  updatePruneBuildBtn();
+  computeAndRenderPrunePreview();
+});
+pruneCatAttachments.addEventListener("change", () => {
+  updatePruneBuildBtn();
+  computeAndRenderPrunePreview();
+});
+let pruneNumTimer = null;
+for (const input of [pruneKeepCount, pruneOldestCount]) {
+  input.addEventListener("input", () => {
+    clearTimeout(pruneNumTimer);
+    pruneNumTimer = setTimeout(computeAndRenderPrunePreview, 300);
+  });
+}
+for (const button of document.querySelectorAll(".prune-quick-btn")) {
+  button.addEventListener("click", () => {
+    document.querySelector('input[name="prune-basis"][value="keep"]').checked = true;
+    pruneKeepCount.value = button.dataset.keep;
+    updatePruneBasisUI();
+    computeAndRenderPrunePreview();
+  });
+}
+// Tombol "Hapus data (belum diaktifkan)" untuk pembersihan SEBAGIAN sengaja
+// TIDAK diberi handler: pratinjau saja, tanpa jalur hapus aktif. Jalur
+// eksekusi HANYA ada untuk mode hapus-semua, lewat #prune-execute-btn
+// (executeDeleteAll) sesudah semua gerbang lolos.
 document.getElementById("rename-cancel").addEventListener("click", () => {
   renameModal.hidden = true;
 });

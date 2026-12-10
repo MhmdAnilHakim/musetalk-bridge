@@ -128,6 +128,10 @@
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
                 <span>Ganti Nama Ruangan</span>
               </button>
+              <button id="menu-prune" class="topbar-more-item" type="button" role="menuitem" hidden>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>
+                <span>Bersihkan ruangan</span>
+              </button>
               <button id="menu-notifications" class="topbar-more-item" type="button" role="menuitem" aria-pressed="false">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .738-1.674C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg>
                 <span id="notification-label">Aktifkan Notifikasi</span>
@@ -211,6 +215,116 @@
     </form>
   </div>
 
+  <div id="prune-modal" class="modal-backdrop" hidden>
+    <div class="login-card prune-card" role="dialog" aria-modal="true" aria-labelledby="prune-title">
+      <div class="login-brand">
+        <span class="brand-logo" aria-hidden="true">m</span>
+        <div>
+          <h2 id="prune-title">Bersihkan ruangan</h2>
+          <p>Pratinjau saja — belum ada yang terhapus.</p>
+        </div>
+      </div>
+
+      <p class="prune-marker-note">Penanda penting: <strong>belum aktif</strong> — mekanisme penanda belum disepakati, jadi belum ada pengaman penanda yang berjalan.</p>
+
+      <fieldset class="prune-group">
+        <legend class="field-label">Dasar pemilihan</legend>
+        <label class="prune-radio">
+          <input type="radio" name="prune-basis" value="age" checked>
+          <span>Rentang waktu</span>
+          <select id="prune-range" class="prune-select" aria-label="Rentang waktu">
+            <option value="1">24 jam terakhir</option>
+            <option value="7">7 hari terakhir</option>
+            <option value="14">14 hari terakhir</option>
+            <option value="30" selected>30 hari terakhir</option>
+            <option value="all">Semua</option>
+          </select>
+        </label>
+        <label class="prune-radio">
+          <input type="radio" name="prune-basis" value="keep">
+          <span>Sisakan N pesan terakhir</span>
+          <span class="prune-num-wrap">
+            <input id="prune-keep-count" class="prune-num" type="number" min="1" max="10000" step="1" value="100" disabled aria-label="Jumlah pesan terbaru yang dipertahankan">
+            <span class="prune-quick" role="group" aria-label="Pilihan cepat jumlah pesan">
+              <button type="button" class="prune-quick-btn" data-keep="50">50</button>
+              <button type="button" class="prune-quick-btn" data-keep="100">100</button>
+              <button type="button" class="prune-quick-btn" data-keep="200">200</button>
+            </span>
+          </span>
+        </label>
+        <label class="prune-radio">
+          <input type="radio" name="prune-basis" value="oldest">
+          <span>Hapus N pesan tertua</span>
+          <input id="prune-oldest-count" class="prune-num" type="number" min="1" max="10000" step="1" value="50" disabled aria-label="Jumlah pesan tertua yang dihapus">
+        </label>
+        <label class="prune-radio prune-radio-danger">
+          <input type="radio" name="prune-basis" value="all">
+          <span><strong>Hapus semua tanpa pengecualian</strong><br><small>Semua pesan dihapus — termasuk pesan terbaru, pesan yang sudah ditarik, dan pesan penting. Lampiran ikut dihapus lewat RPC purge. Tidak ada pesan yang dipertahankan.</small></span>
+        </label>
+        <p class="prune-hint">Rentang waktu dan jumlah pesan adalah alternatif — hanya satu yang aktif. Pilihan "Semua" berarti semua pesan kecuali minimal 50 pesan terbaru yang selalu dipertahankan. "Hapus semua tanpa pengecualian" adalah mode yang TERPISAH dan berbeda: benar-benar semua pesan terhapus.</p>
+      </fieldset>
+
+      <p id="prune-deleteall-note" class="prune-warn prune-warn-strong" hidden>Mode hapus semua: SEMUA pesan akan terhapus tanpa pengecualian — termasuk pesan terbaru, pesan yang sudah ditarik, dan pesan penting. Tidak ada penanda penting yang melindunginya (penanda "belum aktif"). Lampiran ikut dihapus lewat RPC purge setelah arsip terverifikasi lengkap.</p>
+
+      <fieldset class="prune-group">
+        <legend class="field-label">Yang dihapus</legend>
+        <label class="prune-check">
+          <input type="checkbox" id="prune-cat-messages" checked>
+          <span><strong>Pesan</strong><br><small>Pesan teks lama dihapus dari dokumen ruangan.</small></span>
+        </label>
+        <label class="prune-check">
+          <input type="checkbox" id="prune-cat-attachments" checked>
+          <span><strong>Lampiran</strong><br><small>Lampiran ikut terhapus bersama pesannya; bila hanya Lampiran dicentang, pesan tetap ada dan hanya lampirannya yang dilepas (mode ini masih menunggu keputusan Mhmd).</small></span>
+        </label>
+      </fieldset>
+
+      <div class="prune-actions">
+        <button id="prune-build-btn" class="login-submit" type="button">Buat pratinjau</button>
+      </div>
+
+      <div id="prune-results" class="prune-results" hidden>
+        <div id="prune-stale" class="prune-warn prune-warn-strong" hidden>
+          Pratinjau kedaluwarsa — ada pesan baru sejak pratinjau dibuat (<span id="prune-stale-seq"></span>). Hitung ulang pratinjaunya; pratinjau lama tidak boleh dipakai.
+        </div>
+        <div id="prune-summary" class="prune-summary"></div>
+        <div id="prune-warnings" class="prune-warnings"></div>
+        <div id="prune-examples" class="prune-examples"></div>
+        <div id="prune-kept" class="prune-examples"></div>
+        <div id="prune-attach-list" class="prune-list"></div>
+        <div id="prune-orphans" class="prune-orphans"></div>
+        <div class="prune-archive">
+          <button id="prune-archive-btn" class="btn-secondary" type="button">Unduh arsip pratinjau (.json)</button>
+          <p class="prune-hint">Arsip menyimpan path objek, nama file, ID pesan, pengirim, dan waktu — bukan signed URL lama (kedaluwarsa 1 jam). Unduh dulu sebelum penghapusan permanen. Untuk mode hapus semua, arsip diverifikasi kelengkapannya (jumlah, id, manifest lampiran, checksum) sebelum tombol hapus bisa aktif.</p>
+        </div>
+
+        <div id="prune-confirm" class="prune-confirm" hidden>
+          <div class="prune-sub-title">Konfirmasi hapus semua (2 langkah)</div>
+          <div id="prune-confirm-impact" class="prune-summary"></div>
+          <label class="prune-check">
+            <input type="checkbox" id="prune-archive-check">
+            <span><strong>Saya sudah mengunduh arsip dan memeriksanya</strong><br><small>Arsip adalah satu-satunya salinan sebelum penghapusan permanen.</small></span>
+          </label>
+          <button id="prune-confirm-next" class="btn-secondary" type="button" disabled>Lanjut ke konfirmasi</button>
+          <div id="prune-confirm-step2" hidden>
+            <p class="prune-hint">Langkah 2: ketik frasa konfirmasi persis untuk mengaktifkan tombol hapus. Pesan penting ikut terhapus — tidak ada pengecualian.</p>
+            <label class="field-label" for="prune-confirm-phrase">Ketik HAPUS SEMUA</label>
+            <input id="prune-confirm-phrase" class="prune-phrase" type="text" autocomplete="off" placeholder="HAPUS SEMUA" aria-label="Ketik frasa konfirmasi HAPUS SEMUA">
+            <button id="prune-execute-btn" class="prune-execute-btn" type="button" disabled>Hapus semua pesan sekarang</button>
+            <button id="prune-confirm-cancel" class="btn-secondary" type="button">Batal</button>
+            <p class="prune-hint">Pemeriksaan Owner di aplikasi web hanya sisi klien (nama yang diisi sendiri saat login). Konfirmasi ini adalah mitigasi, bukan pengganti keamanan server — RPC purge memeriksa tiket satu-kali + Owner di dokumen ruangan sebelum menghapus file bucket.</p>
+          </div>
+          <div id="prune-execute-result" class="prune-result" hidden></div>
+        </div>
+      </div>
+
+      <div class="prune-footer">
+        <button id="prune-delete-btn" class="prune-delete-btn" type="button" disabled title="Penghapusan belum diaktifkan pada tahap pratinjau ini.">Hapus data (belum diaktifkan)</button>
+        <p class="prune-hint">Pembersihan sebagian (rentang waktu / sisakan N / N tertua) tetap pratinjau saja — tombol di atas sengaja nonaktif dan tidak terhubung ke jalur hapus apa pun. Hanya mode "Hapus semua tanpa pengecualian" yang punya jalur eksekusi, dan itu pun baru aktif sesudah arsip terverifikasi + konfirmasi 2 langkah + pratinjau tidak kedaluwarsa.</p>
+        <button id="prune-close" class="btn-secondary" type="button">Tutup</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast-stack" aria-live="polite">
     <div id="status" class="toast-item toast-success" role="status" hidden>
       <span class="toast-message"></span>
@@ -226,6 +340,7 @@
     </div>
   </div>
 
+  <script src="prune.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
