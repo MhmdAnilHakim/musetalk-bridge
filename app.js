@@ -42,6 +42,25 @@ const attachInput = document.getElementById("attach-input");
 const attachBar = document.getElementById("attach-bar");
 const attachBarText = document.getElementById("attach-bar-text");
 const attachCancel = document.getElementById("attach-cancel");
+const menuPrune = document.getElementById("menu-prune");
+const pruneModal = document.getElementById("prune-modal");
+const pruneRange = document.getElementById("prune-range");
+const pruneKeepCount = document.getElementById("prune-keep-count");
+const pruneOldestCount = document.getElementById("prune-oldest-count");
+const pruneCatMessages = document.getElementById("prune-cat-messages");
+const pruneCatAttachments = document.getElementById("prune-cat-attachments");
+const pruneBuildBtn = document.getElementById("prune-build-btn");
+const pruneResults = document.getElementById("prune-results");
+const pruneStale = document.getElementById("prune-stale");
+const pruneStaleSeq = document.getElementById("prune-stale-seq");
+const pruneSummary = document.getElementById("prune-summary");
+const pruneWarnings = document.getElementById("prune-warnings");
+const pruneExamples = document.getElementById("prune-examples");
+const pruneKept = document.getElementById("prune-kept");
+const pruneAttachList = document.getElementById("prune-attach-list");
+const pruneOrphansBox = document.getElementById("prune-orphans");
+const pruneArchiveBtn = document.getElementById("prune-archive-btn");
+const pruneDeleteBtn = document.getElementById("prune-delete-btn");
 const sendBtn = document.querySelector("#send-form .send-btn");
 
 const REACTION_EMOJIS = ["👍", "❤️", "😂", "🔥", "🎉", "👀", "💯", "🙏"];
@@ -947,6 +966,9 @@ function render(doc) {
   else chatViewport.scrollTop = previousScrollTop;
   rememberRead(currentMessages);
   renderSearchResults();
+  // Tombol "Bersihkan ruangan" hanya untuk Owner (Mhmd).
+  menuPrune.hidden = !isOwner();
+  if (!pruneModal.hidden && prunePreview) checkPruneStale();
 }
 
 function setReplyTo(message) {
@@ -1188,6 +1210,321 @@ async function maybeTouchLastSeen(doc) {
   }
 }
 
+// ---- Bersihkan ruangan (PRATINJAU SAJA) ----
+// Panel mengikuti pola Chrome "Hapus data penjelajahan": dropdown "Rentang
+// waktu" di atas, daftar centang kategori ("Pesan", "Lampiran"), ringkasan
+// pratinjau di bawah centang, tombol "Hapus data" di bawah — TETAP NONAKTIF.
+// TIDAK ADA jalur hapus di tahap ini: tidak ada pemanggilan writeWithRetry /
+// postDoc di seluruh kode prune, dan tombol hapus tidak pernah diberi handler.
+// Perhitungan pratinjau murni ada di prune.js (window.PrunePreview).
+let prunePreview = null;
+let pruneOrphans = null; // null = belum dimuat / gagal dimuat
+let pruneOrphansStatus = "";
+
+function isOwner() {
+  return Boolean(config && currentMembers.some(
+    (member) => member && member.name === config.name && member.role === "Owner"
+  ));
+}
+
+function pruneSelectedBasis() {
+  const checked = document.querySelector('input[name="prune-basis"]:checked');
+  return checked ? checked.value : "age";
+}
+
+function updatePruneBasisUI() {
+  const basis = pruneSelectedBasis();
+  pruneRange.disabled = basis !== "age";
+  pruneKeepCount.disabled = basis !== "keep";
+  pruneOldestCount.disabled = basis !== "oldest";
+  for (const label of document.querySelectorAll(".prune-radio")) {
+    const input = label.querySelector('input[type="radio"]');
+    label.classList.toggle("prune-inactive", Boolean(input) && input.value !== basis);
+  }
+}
+
+function readPruneOptions() {
+  const basis = pruneSelectedBasis();
+  const rangeVal = pruneRange.value;
+  const clampNum = (value, fallback) => {
+    const n = Math.floor(Number(value) || fallback);
+    return Math.max(1, Math.min(10000, n));
+  };
+  const catMessages = pruneCatMessages.checked;
+  const catAttachments = pruneCatAttachments.checked;
+  const mode = catMessages && catAttachments ? "both"
+    : catMessages ? "messages"
+    : catAttachments ? "attachments" : "none";
+  return {
+    basis,
+    ageDays: rangeVal === "all" ? null : Number(rangeVal),
+    keepCount: clampNum(pruneKeepCount.value, 100),
+    oldestCount: clampNum(pruneOldestCount.value, 50),
+    mode
+  };
+}
+
+function pruneSummaryRow(label, value) {
+  const row = document.createElement("div");
+  row.className = "prune-sum-row";
+  const key = document.createElement("span");
+  key.className = "prune-sum-key";
+  key.textContent = label;
+  const val = document.createElement("span");
+  val.className = "prune-sum-val";
+  val.textContent = value;
+  row.append(key, val);
+  return row;
+}
+
+function pruneFormatDate(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "-";
+  return d.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }) +
+    " " + d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }).replace(":", ".");
+}
+
+function renderPruneResults(preview) {
+  pruneResults.hidden = false;
+  pruneSummary.replaceChildren();
+  pruneWarnings.replaceChildren();
+  pruneExamples.replaceChildren();
+  pruneKept.replaceChildren();
+  pruneAttachList.replaceChildren();
+
+  const basisLabel = preview.basis === "age"
+    ? (preview.ageDays === null ? "Rentang waktu: Semua" : `Rentang waktu: ${preview.ageDays} hari terakhir`)
+    : preview.basis === "keep" ? `Sisakan ${preview.keepCount} pesan terakhir`
+    : preview.basis === "oldest" ? `Hapus ${preview.oldestCount} pesan tertua`
+    : "Jumlah DAN umur";
+  const modeLabel = preview.mode === "both" ? "Pesan + lampiran"
+    : preview.mode === "messages" ? "Pesan saja"
+    : preview.mode === "attachments" ? "Lampiran saja" : "Tidak ada kategori";
+  pruneSummary.append(
+    pruneSummaryRow("Dasar pemilihan", basisLabel),
+    pruneSummaryRow("Kategori", modeLabel),
+    pruneSummaryRow("Pesan terdampak", `${preview.affectedCount} dari ${preview.totalMessages} pesan`),
+    pruneSummaryRow("Pesan dipertahankan", `${preview.keptCount} pesan`),
+    pruneSummaryRow("Rentang id", preview.idRange ? `${preview.idRange.min} – ${preview.idRange.max}` : "-"),
+    pruneSummaryRow("Rentang tanggal", preview.dateRange
+      ? `${pruneFormatDate(preview.dateRange.from)} – ${pruneFormatDate(preview.dateRange.to)}` : "-"),
+    pruneSummaryRow("Perkiraan ukuran dibebaskan", formatBytes(preview.freedBytes)),
+    pruneSummaryRow("Lampiran terdampak", `${preview.affectedAttachCount} file (${formatBytes(preview.freedAttachBytes)})`),
+    pruneSummaryRow("Penanda penting", preview.markerStatus)
+  );
+
+  for (const warning of preview.warnings) {
+    const box = document.createElement("div");
+    box.className = `prune-warn${warning.code === "semua" || warning.code === "almost-all" ? " prune-warn-strong" : ""}`;
+    box.textContent = warning.text;
+    pruneWarnings.append(box);
+  }
+
+  if (preview.examples.oldest || preview.examples.newest) {
+    const title = document.createElement("div");
+    title.className = "prune-sub-title";
+    title.textContent = "Contoh pesan yang akan terhapus:";
+    pruneExamples.append(title);
+    for (const [label, example] of [["Tertua", preview.examples.oldest], ["Terbaru", preview.examples.newest]]) {
+      if (!example) continue;
+      const line = document.createElement("div");
+      line.className = "prune-example";
+      const head = document.createElement("strong");
+      head.textContent = `${label} (#${example.id}, ${example.from || "Tanpa nama"}${example.ts ? ", " + pruneFormatDate(example.ts) : ""}): `;
+      line.append(head, document.createTextNode(example.text || "(tanpa teks)"));
+      pruneExamples.append(line);
+    }
+  }
+
+  // Bukti pesan yang DIPERTAHANKAN (kriteria Muninn 670 butir 3): untuk
+  // "Semua", ini membuktikan "semua kecuali N pesan terbaru".
+  if (preview.keptExamples.oldest || preview.keptExamples.newest) {
+    const title = document.createElement("div");
+    title.className = "prune-sub-title";
+    title.textContent = preview.semuaSelected
+      ? `Bukti "Semua": pesan terbaru yang dipertahankan (${preview.keptCount} pesan):`
+      : "Contoh pesan yang dipertahankan:";
+    pruneKept.append(title);
+    for (const [label, example] of [["Tertua yang dipertahankan", preview.keptExamples.oldest], ["Terbaru yang dipertahankan", preview.keptExamples.newest]]) {
+      if (!example) continue;
+      const line = document.createElement("div");
+      line.className = "prune-example prune-kept-line";
+      const head = document.createElement("strong");
+      head.textContent = `${label} (#${example.id}, ${example.from || "Tanpa nama"}${example.ts ? ", " + pruneFormatDate(example.ts) : ""}): `;
+      line.append(head, document.createTextNode(example.text || "(tanpa teks)"));
+      pruneKept.append(line);
+    }
+  }
+
+  if (preview.affectedAttachments.length > 0) {
+    const title = document.createElement("div");
+    title.className = "prune-sub-title";
+    title.textContent = "Lampiran terdampak:";
+    pruneAttachList.append(title);
+    for (const attach of preview.affectedAttachments) {
+      const line = document.createElement("div");
+      line.className = "prune-attach-line";
+      line.textContent = `#${attach.messageId} — ${attach.name} (${attach.type || attach.mime || "file"}${attach.size ? ", " + formatBytes(attach.size) : ""})`;
+      pruneAttachList.append(line);
+    }
+  }
+
+  pruneArchiveBtn.disabled = preview.affectedCount === 0;
+  checkPruneStale();
+}
+
+function updatePruneBuildBtn() {
+  // Pratinjau tidak bisa dihitung bila kedua kategori tidak tercentang
+  // (kriteria Muninn 670 butir 2).
+  pruneBuildBtn.disabled = readPruneOptions().mode === "none";
+}
+
+function computeAndRenderPrunePreview() {
+  if (!config || !currentDoc) return;
+  const opts = readPruneOptions();
+  if (opts.mode === "none") {
+    prunePreview = null;
+    pruneResults.hidden = true;
+    setError("Pilih minimal satu kategori (Pesan dan/atau Lampiran) untuk menghitung pratinjau.");
+    return;
+  }
+  // minKeep 50 = batas bawah "Semua" (Muninn 660): minimal 50 pesan terbaru
+  // selalu dipertahankan.
+  prunePreview = PrunePreview.computePreview(currentMessages, {
+    ...opts, seq: currentDoc.seq, nowMs: Date.now(), minKeep: 50
+  });
+  renderPruneResults(prunePreview);
+}
+
+function checkPruneStale() {
+  if (!prunePreview || !currentDoc) {
+    pruneStale.hidden = true;
+    return;
+  }
+  const stale = PrunePreview.isStale(prunePreview, currentDoc.seq);
+  pruneStale.hidden = !stale;
+  if (stale) {
+    pruneStaleSeq.textContent = `seq ${prunePreview.seqAtPreview} → ${currentDoc.seq}`;
+  }
+}
+
+async function listBucketFiles() {
+  const response = await fetch(`${config.url}/storage/v1/object/list/room-files`, {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({ prefix: "room/", limit: 1000 })
+  });
+  if (!response.ok) throw new Error(await readError(response));
+  const body = await response.json();
+  if (!Array.isArray(body)) throw new Error("Daftar bucket tidak dikenali.");
+  return body.map((item) => ({
+    path: String(item.name || ""),
+    size: Number((item.metadata && item.metadata.size) || 0)
+  })).filter((item) => item.path);
+}
+
+function renderPruneOrphans() {
+  pruneOrphansBox.replaceChildren();
+  const title = document.createElement("div");
+  title.className = "prune-sub-title";
+  title.textContent = "File yatim di bucket room-files (tidak terikat pesan apa pun):";
+  pruneOrphansBox.append(title);
+  if (pruneOrphans === null) {
+    const note = document.createElement("div");
+    note.className = "prune-hint";
+    note.textContent = pruneOrphansStatus ||
+      "Daftar file yatim tidak dapat dimuat (Storage tidak terjangkau / izin tidak cukup). " +
+      "Pratinjau tetap memakai field attach di dokumen ruangan sebagai sumber kebenaran.";
+    pruneOrphansBox.append(note);
+    return;
+  }
+  if (pruneOrphans.length === 0) {
+    const note = document.createElement("div");
+    note.className = "prune-hint";
+    note.textContent = "Tidak ada file yatim — semua file di bucket terikat ke pesan.";
+    pruneOrphansBox.append(note);
+    return;
+  }
+  const note = document.createElement("div");
+  note.className = "prune-hint";
+  note.textContent = "File yatim tidak tercentang secara bawaan dan tidak ikut dihitung dalam pratinjau di atas.";
+  pruneOrphansBox.append(note);
+  for (const file of pruneOrphans) {
+    const label = document.createElement("label");
+    label.className = "prune-orphan-line";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.disabled = true; // pratinjau saja: yatim tidak bisa dicentang/dihapus di tahap ini
+    const text = document.createElement("span");
+    text.textContent = `${file.path}${file.size ? " (" + formatBytes(file.size) + ")" : ""}`;
+    label.append(box, text);
+    pruneOrphansBox.append(label);
+  }
+}
+
+async function loadPruneOrphans() {
+  pruneOrphans = null;
+  pruneOrphansStatus = "Memuat daftar file bucket...";
+  renderPruneOrphans();
+  try {
+    const files = await listBucketFiles();
+    const attachPaths = currentMessages
+      .filter((m) => m.attach && m.attach.path)
+      .map((m) => m.attach.path);
+    pruneOrphans = PrunePreview.findOrphans(attachPaths, files);
+    pruneOrphansStatus = "";
+  } catch (_) {
+    pruneOrphans = null;
+    pruneOrphansStatus = "";
+  }
+  if (!pruneModal.hidden) renderPruneOrphans();
+}
+
+function downloadPruneArchive() {
+  if (!prunePreview || prunePreview.affectedCount === 0) {
+    setError("Belum ada pratinjau berisi pesan terdampak untuk diarsipkan.");
+    return;
+  }
+  const archive = PrunePreview.buildArchive(prunePreview, currentMessages);
+  const blob = new Blob([JSON.stringify(archive, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `musetalk-bridge-arsip-pratinjau-seq${prunePreview.seqAtPreview}.json`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setStatus("Arsip pratinjau diunduh.");
+}
+
+function openPruneModal() {
+  if (!isOwner()) {
+    setError("Bersihkan ruangan hanya untuk Owner.");
+    return;
+  }
+  topbarMenu.hidden = true;
+  topbarMore.setAttribute("aria-expanded", "false");
+  // Reset ke bawaan pola Chrome setiap kali dibuka.
+  document.querySelector('input[name="prune-basis"][value="age"]').checked = true;
+  pruneRange.value = "30";
+  pruneKeepCount.value = "100";
+  pruneOldestCount.value = "50";
+  pruneCatMessages.checked = true;
+  pruneCatAttachments.checked = true;
+  prunePreview = null;
+  pruneResults.hidden = true;
+  updatePruneBasisUI();
+  updatePruneBuildBtn();
+  pruneModal.hidden = false;
+  computeAndRenderPrunePreview();
+  loadPruneOrphans();
+}
+
+function closePruneModal() {
+  pruneModal.hidden = true;
+}
+
 async function connectAndRender() {
   const doc = await writeWithRetry(null);
   render(doc);
@@ -1402,6 +1739,7 @@ document.addEventListener("keydown", (event) => {
     searchPanel.hidden = true;
     searchToggle.setAttribute("aria-expanded", "false");
     renameModal.hidden = true;
+    pruneModal.hidden = true;
     mentionPopover.hidden = true;
     if (openEmojiMessageKey) {
       openEmojiMessageKey = null;
@@ -1448,6 +1786,45 @@ document.getElementById("menu-rename-room").addEventListener("click", () => {
   roomNameInput.focus();
   roomNameInput.select();
 });
+menuPrune.addEventListener("click", openPruneModal);
+document.getElementById("prune-close").addEventListener("click", closePruneModal);
+pruneModal.addEventListener("pointerdown", (event) => {
+  if (event.target === pruneModal) closePruneModal();
+});
+pruneBuildBtn.addEventListener("click", computeAndRenderPrunePreview);
+pruneArchiveBtn.addEventListener("click", downloadPruneArchive);
+for (const radio of document.querySelectorAll('input[name="prune-basis"]')) {
+  radio.addEventListener("change", () => {
+    updatePruneBasisUI();
+    computeAndRenderPrunePreview();
+  });
+}
+pruneRange.addEventListener("change", computeAndRenderPrunePreview);
+pruneCatMessages.addEventListener("change", () => {
+  updatePruneBuildBtn();
+  computeAndRenderPrunePreview();
+});
+pruneCatAttachments.addEventListener("change", () => {
+  updatePruneBuildBtn();
+  computeAndRenderPrunePreview();
+});
+let pruneNumTimer = null;
+for (const input of [pruneKeepCount, pruneOldestCount]) {
+  input.addEventListener("input", () => {
+    clearTimeout(pruneNumTimer);
+    pruneNumTimer = setTimeout(computeAndRenderPrunePreview, 300);
+  });
+}
+for (const button of document.querySelectorAll(".prune-quick-btn")) {
+  button.addEventListener("click", () => {
+    document.querySelector('input[name="prune-basis"][value="keep"]').checked = true;
+    pruneKeepCount.value = button.dataset.keep;
+    updatePruneBasisUI();
+    computeAndRenderPrunePreview();
+  });
+}
+// Tombol "Hapus data (belum diaktifkan)" sengaja TIDAK diberi handler:
+// pratinjau saja, tanpa jalur hapus aktif.
 document.getElementById("rename-cancel").addEventListener("click", () => {
   renameModal.hidden = true;
 });
