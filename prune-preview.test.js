@@ -1,8 +1,12 @@
-// Uji fungsi murni perhitungan pratinjau (prune.js) — jalankan: node prune-preview.test.js
+// Uji fungsi murni perhitungan pratinjau (prune.js) + pembantu hapus-semua
+// + pemeriksaan statis UI/RPC — jalankan: node prune-preview.test.js
 // Semua data ruangan di sini TIRUAN. Dua lampiran 614/625 meniru yang live
 // (614 = FB_IMG_1796689605936.jpg, 13.863 byte, image/jpeg — terverifikasi
 // dari ruangan; 625 = data tiruan ilustratif, hanya jenis image/jpeg yang
 // diketahui dari ruangan).
+// Bagian 17–22 adalah uji D12 khusus hapus-semua (rencana final 709):
+// basis "all", gerbang arsip keras, pembantu race, catatan purge, kriteria
+// lulus uji race (eksplisit, syarat Muninn 720), dan statis UI + SQL RPC.
 "use strict";
 const fs = require("fs");
 const path = require("path");
@@ -205,16 +209,27 @@ check("index.html: centang Pesan dan Lampiran ada",
   /id="prune-cat-messages"/.test(html) && /id="prune-cat-attachments"/.test(html));
 check("index.html: prune.js dimuat sebelum app.js",
   html.indexOf('src="prune.js"') > -1 && html.indexOf('src="prune.js"') < html.indexOf('src="app.js"'));
-check("app.js: kode prune tidak menambah pemanggilan tulis/hapus (baseline tetap)",
-  (appJs.match(/writeWithRetry\(/g) || []).length === 7 &&
+check("app.js: jalur tulis hapus-semua hanya 2 pemanggilan (executeDeleteAll + postPurgeLog), baseline 9/2",
+  (appJs.match(/writeWithRetry\(/g) || []).length === 9 &&
   (appJs.match(/postDoc\(/g) || []).length === 2 &&
   (function () {
     const start = appJs.indexOf("// ---- Bersihkan ruangan");
     const end = appJs.indexOf("async function connectAndRender");
     if (start < 0 || end < 0 || end <= start) return false;
     const section = appJs.slice(start, end);
-    return !/writeWithRetry\s*\(/.test(section) && !/postDoc\s*\(/.test(section);
+    const calls = section.match(/writeWithRetry\s*\(/g) || [];
+    const inExecute = /async function executeDeleteAll\(\)[\s\S]*?writeWithRetry\s*\(/.test(section);
+    const inLog = /async function postPurgeLog\([\s\S]*?writeWithRetry\s*\(/.test(section);
+    return calls.length === 2 && inExecute && inLog && !/postDoc\s*\(/.test(section);
   })());
+check("app.js: tombol Hapus data (pembersihan sebagian) tetap tanpa handler; eksekusi hanya lewat #prune-execute-btn",
+  !/pruneDeleteBtn\.addEventListener/.test(appJs) &&
+  /pruneExecuteBtn\.addEventListener\("click", executeDeleteAll\)/.test(appJs));
+check("app.js: RPC purge dipanggil lewat endpoint PostgREST + tiket purgeAuth",
+  /PURGE_RPC_FUNCTION = "purge_room_attachments"/.test(appJs) &&
+  /\/rest\/v1\/rpc\//.test(appJs) &&
+  /purgeAuth/.test(appJs) &&
+  /PURGE_CONFIRM_PHRASE = "HAPUS SEMUA"/.test(appJs));
 check("prune.js: tidak ada fetch/POST penghapusan (hanya data pratinjau)",
   !/fetch\s*\(/.test(pruneJs) && !/postDoc|writeWithRetry/.test(pruneJs) &&
   !/\.delete\s*\(|\.remove\s*\(|method:\s*["']DELETE["']/.test(pruneJs));
@@ -267,6 +282,176 @@ check("K5 pratinjau dibuat di seq 650, lalu seq tiruan naik ke 651 -> kedaluwars
   P.isStale(pv, 651) === true);
 check("K5 UI: render() memeriksa kedaluwarsa saat modal terbuka",
   /if \(!pruneModal\.hidden && prunePreview\) checkPruneStale\(\)/.test(appJs));
+
+console.log("== 17. Basis 'all' — hapus semua tanpa pengecualian (D1/D2/D3/D10) ==");
+pv = P.computePreview(room250, { mode: "both", basis: "all", nowMs: NOW, seq: 650 });
+check("'all' mode both -> 250 terdampak (semua pesan)", pv.affectedCount === 250, "dapat " + pv.affectedCount);
+check("'all' -> 0 dipertahankan", pv.keptCount === 0, "dapat " + pv.keptCount);
+check("'all' -> pesan terbaru (id 649) IKUT terdampak", pv.affectedMessages.some((m) => m.id === 649));
+check("'all' -> 2 lampiran terdampak", pv.affectedAttachCount === 2, "dapat " + pv.affectedAttachCount);
+check("'all' -> deleteAll true", pv.deleteAll === true);
+check("'all' -> peringatan keras 'delete-all' ada", pv.warnings.some((w) => w.code === "delete-all"));
+check("'all' -> peringatan eksplisit pesan penting ada (3b)", pv.warnings.some((w) => w.code === "delete-all-important"));
+check("'all' -> TIDAK ada peringatan 'semua' (itu untuk basis age)", !pv.warnings.some((w) => w.code === "semua"));
+check("'all' -> TIDAK ada peringatan 'newest-protected'", !pv.warnings.some((w) => w.code === "newest-protected"));
+pv = P.computePreview(room250, { mode: "both", basis: "all", minKeep: 0, nowMs: NOW, seq: 650 });
+check("'all' minKeep 0 -> tetap 250 (jebakan minKeep:0 dilewati)", pv.affectedCount === 250, "dapat " + pv.affectedCount);
+pv = P.computePreview(room250, { mode: "both", basis: "all", minKeep: 100, nowMs: NOW, seq: 650 });
+check("'all' minKeep 100 -> tetap 250 (minKeep diabaikan)", pv.affectedCount === 250, "dapat " + pv.affectedCount);
+pv = P.computePreview(room250, { mode: "messages", basis: "all", nowMs: NOW, seq: 650 });
+check("'all' mode messages -> 250 terdampak", pv.affectedCount === 250, "dapat " + pv.affectedCount);
+const roomDelAll = makeRoom({ count: 10, startId: 900, daysSpan: 40, attachIds: { 905: ATTACH_614 } });
+roomDelAll[0].deleted = true; roomDelAll[1].deleted = true;
+pv = P.computePreview(roomDelAll, { mode: "both", basis: "all", nowMs: NOW, seq: 910 });
+check("'all' -> pesan deleted IKUT terdampak (3a): 10 dari 10", pv.affectedCount === 10, "dapat " + pv.affectedCount);
+check("'all' -> deletedIncludedCount = 2", pv.deletedIncludedCount === 2, "dapat " + pv.deletedIncludedCount);
+check("'all' -> peringatan 'delete-all-deleted' ada", pv.warnings.some((w) => w.code === "delete-all-deleted"));
+check("'all' -> TIDAK ada peringatan 'already-deleted'", !pv.warnings.some((w) => w.code === "already-deleted"));
+check("'all' -> lampiran pesan deleted tetap tercatat", pv.affectedAttachCount === 1, "dapat " + pv.affectedAttachCount);
+pv = P.computePreview(room250, { mode: "messages", basis: "age", ageDays: null, nowMs: NOW, seq: 650 });
+check("'Semua' (age null) BUKAN hapus-semua: 200 terdampak, 50 dipertahankan",
+  pv.affectedCount === 200 && pv.keptCount === 50, pv.affectedCount + "/" + pv.keptCount);
+pv = P.computePreview([], { mode: "both", basis: "all", nowMs: NOW, seq: 650 });
+check("'all' di ruangan kosong -> 0 + peringatan empty", pv.affectedCount === 0 && pv.warnings.some((w) => w.code === "empty"));
+
+console.log("== 18. Gerbang arsip keras (D6): checksum + verifyArchive ==");
+pv = P.computePreview(room250, { mode: "both", basis: "all", nowMs: NOW, seq: 650 });
+let arcAll = P.buildArchive(pv, room250);
+check("arsip hapus-semua memuat 250 entri", arcAll.messages.length === 250, "dapat " + arcAll.messages.length);
+check("arsip membawa checksum 8 heks", typeof arcAll.checksum === "string" && /^[0-9a-f]{8}$/.test(arcAll.checksum), arcAll.checksum);
+check("verifyArchive lolos untuk arsip yang baru dibangun", P.verifyArchive(arcAll, pv).ok === true, JSON.stringify(P.verifyArchive(arcAll, pv)));
+const arcAll2 = P.buildArchive(pv, room250);
+check("checksum deterministik: dua arsip dari pratinjau sama -> checksum sama", arcAll2.checksum === arcAll.checksum, arcAll2.checksum + " vs " + arcAll.checksum);
+let tamperedArc = JSON.parse(JSON.stringify(arcAll));
+tamperedArc.messages.pop();
+let vTamper = P.verifyArchive(tamperedArc, pv);
+check("arsip kehilangan 1 entri -> verify GAGAL (jumlah + id hilang + checksum)", vTamper.ok === false &&
+  vTamper.failures.some((f) => /jumlah entri/.test(f)) && vTamper.failures.some((f) => /checksum/.test(f)), JSON.stringify(vTamper.failures));
+tamperedArc = JSON.parse(JSON.stringify(arcAll));
+tamperedArc.messages[0].text = "teks diubah";
+vTamper = P.verifyArchive(tamperedArc, pv);
+check("arsip teks diubah -> verify GAGAL (checksum)", vTamper.ok === false && vTamper.failures.some((f) => /checksum/.test(f)), JSON.stringify(vTamper.failures));
+tamperedArc = JSON.parse(JSON.stringify(arcAll));
+const entry614 = tamperedArc.messages.find((e) => e.messageId === 614);
+entry614.attach = null;
+vTamper = P.verifyArchive(tamperedArc, pv);
+check("manifest lampiran 614 dihapus dari arsip -> verify GAGAL (manifest)", vTamper.ok === false && vTamper.failures.some((f) => /manifest/.test(f)), JSON.stringify(vTamper.failures));
+const pvSeqLain = P.computePreview(room250, { mode: "both", basis: "all", nowMs: NOW, seq: 651 });
+vTamper = P.verifyArchive(arcAll, pvSeqLain);
+check("arsip seq 650 vs pratinjau seq 651 -> verify GAGAL (seq)", vTamper.ok === false && vTamper.failures.some((f) => /seq/.test(f)), JSON.stringify(vTamper.failures));
+check("verifyArchive(null) -> gagal", P.verifyArchive(null, pv).ok === false);
+check("verifyArchive(arsip, null) -> gagal", P.verifyArchive(arcAll, null).ok === false);
+
+console.log("== 19. Pembantu eksekusi hapus-semua (D9) ==");
+const snap = new Set([400, 401, 402]);
+let applied = P.applyDeleteAllMessages(room250.slice(0, 5).concat([{ id: 999, text: "pesan baru", kind: "chat", room: "umum" }]), snap);
+check("applyDeleteAllMessages: hanya id snapshot yang hilang", applied.remaining.length === 3 && applied.deletedCount === 3, JSON.stringify(applied));
+check("applyDeleteAllMessages: pesan baru (id 999, bukan snapshot) selamat", applied.remaining.some((m) => m.id === 999));
+check("assertDeleteAllFresh: seq sama -> ok", P.assertDeleteAllFresh(650, 650).ok === true);
+const freshFail = P.assertDeleteAllFresh(650, 651);
+check("assertDeleteAllFresh: seq berubah -> tidak ok + alasan menyebut seq", freshFail.ok === false && /seq 650/.test(freshFail.reason), freshFail.reason);
+check("verifyDeleteAllResult: semua id snapshot hilang -> ok", P.verifyDeleteAllResult([{ id: 999 }], snap).ok === true);
+const vrFail = P.verifyDeleteAllResult([{ id: 400 }, { id: 999 }], snap);
+check("verifyDeleteAllResult: 1 id snapshot tersisa -> tidak ok + remainingIds [400]", vrFail.ok === false && vrFail.remainingIds.length === 1 && vrFail.remainingIds[0] === 400, JSON.stringify(vrFail));
+
+console.log("== 20. Catatan purge (D8) ==");
+const logOk = P.buildPurgeLogText({
+  actor: "Mhmd", deletedMessageCount: 250, deletedAttachCount: 2, failedAttachPaths: [],
+  seqBefore: 650, archiveChecksum: "b3ba961d", archiveName: "musetalk-bridge-arsip-hapus-semua-seq650.json",
+  rpcStatus: "ok", executedAt: "2026-12-10T12:30:00+07:00"
+});
+check("log sukses: menyebut pelaku + jumlah aktual + checksum + nama arsip",
+  /Pelaku: Mhmd/.test(logOk) && /250 pesan/.test(logOk) && /b3ba961d/.test(logOk) && /arsip-hapus-semua-seq650/.test(logOk));
+check("log sukses: menyatakan pesan penting ikut terhapus (3b)", /pesan penting ikut terhapus/.test(logOk));
+check("log sukses: menyatakan pesan ditarik ikut terhapus (3a)", /sudah ditarik ikut terhapus/.test(logOk));
+check("log sukses: status lampiran 'semua lampiran terhapus'", /semua lampiran terhapus/.test(logOk));
+check("log sukses: seq sebelum hapus + tidak direset", /Seq sebelum hapus: 650/.test(logOk) && /tidak direset/.test(logOk));
+const logPartial = P.buildPurgeLogText({
+  actor: "Mhmd", deletedMessageCount: 250, deletedAttachCount: 0,
+  failedAttachPaths: ["room/aaaaaaaa-1111-2222-3333-444444444444.jpg"],
+  seqBefore: 650, archiveChecksum: "b3ba961d", archiveName: "arsip.json",
+  rpcStatus: "partial", executedAt: "2026-12-10T12:30:00+07:00"
+});
+check("log parsial: menyebut SEBAGIAN + file TIDAK terhapus", /SEBAGIAN/.test(logPartial) && /TIDAK terhapus/.test(logPartial) && /aaaaaaaa-1111-2222-3333-444444444444/.test(logPartial));
+const logFailed = P.buildPurgeLogText({
+  actor: "Mhmd", deletedMessageCount: 250, deletedAttachCount: 0,
+  failedAttachPaths: ["room/aaaaaaaa-1111-2222-3333-444444444444.jpg"],
+  seqBefore: 650, archiveChecksum: "b3ba961d", archiveName: "arsip.json",
+  rpcStatus: "failed", rpcError: "RPC purge tidak ditemukan (404)", executedAt: "2026-12-10T12:30:00+07:00"
+});
+check("log gagal RPC: menyebut GAGAL + penyebabnya", /GAGAL/.test(logFailed) && /RPC purge tidak ditemukan/.test(logFailed));
+
+console.log("== 21. Kriteria lulus uji race D12 (EKSPLISIT — syarat Muninn 720) ==");
+// Kriteria lulus uji race (ditulis eksplisit di sini, bukan tersirat):
+//   R1. Pratinjau dibuat di seq N; bila seq naik ke N+1 SEBELUM eksekusi,
+//       eksekusi WAJIB dibatalkan sebelum tulis apa pun (gerbang
+//       assertDeleteAllFresh tidak ok; isStale true).
+//   R2. Pesan yang masuk SETELAH pratinjau dibuat (id di luar himpunan
+//       snapshot) TIDAK BOLEH ikut terhapus — apply hanya menghapus id
+//       snapshot; pesan baru selamat.
+//   R3. Pesan yang masuk SELAMA write (antara baca dan apply) TIDAK BOLEH
+//       ikut terhapus: apply memeriksa ulang seq di dalam tulis dan
+//       melempar bila seq berubah (bagian browser — diuji di sini lewat
+//       gerbang murninya, assertDeleteAllFresh).
+//   R4. Bila penghapusan tidak lengkap (satu id snapshot tersisa),
+//       verify WAJIB melaporkan tidak ok beserta id yang tersisa.
+//   LULUS = keempat kriteria di atas terpenuhi.
+pv = P.computePreview(room250, { mode: "both", basis: "all", nowMs: NOW, seq: 650 });
+check("R1 pratinjau seq 650, seq naik ke 651 -> isStale true (eksekusi harus batal)", P.isStale(pv, 651) === true);
+check("R1 gerbang assertDeleteAllFresh(650, 651) -> tidak ok", P.assertDeleteAllFresh(650, 651).ok === false);
+check("R1 seq sama 650 -> gerbang ok", P.assertDeleteAllFresh(650, 650).ok === true);
+const roomPlusNew = room250.concat([{ id: 9999, from: "Huginn", text: "pesan baru sesudah pratinjau", ts: new Date(NOW).toISOString(), kind: "chat", room: "umum", cid: "cid-9999" }]);
+const snapAll = new Set(pv.affectedIds);
+applied = P.applyDeleteAllMessages(roomPlusNew, snapAll);
+check("R2 pesan baru id 9999 selamat dari apply (hanya id snapshot yang hilang)",
+  applied.remaining.length === 1 && applied.remaining[0].id === 9999 && applied.deletedCount === 250, "remaining=" + applied.remaining.length);
+check("R3 seq berubah selama tulis -> gerbang melempar penolakan (assert tidak ok)",
+  P.assertDeleteAllFresh(pv.seqAtPreview, 700).ok === false);
+const vrIncomplete = P.verifyDeleteAllResult(roomPlusNew.slice(0, 3), snapAll);
+check("R4 penghapusan tidak lengkap -> verify tidak ok + 3 id tersisa dilaporkan",
+  vrIncomplete.ok === false && vrIncomplete.remainingIds.length === 3, JSON.stringify(vrIncomplete.remainingIds));
+
+console.log("== 22. Pemeriksaan statis: UI hapus-semua + RPC SQL ==");
+const sql = fs.readFileSync(path.join(__dirname, "rpc-purge-attachments.sql"), "utf8");
+check("index.html: radio 'Hapus semua tanpa pengecualian' (value=all) ada",
+  /name="prune-basis" value="all"/.test(html) && /Hapus semua tanpa pengecualian/.test(html));
+check("index.html: bagian konfirmasi 2 langkah ada (centang arsip + frasa + tombol eksekusi)",
+  /id="prune-confirm"/.test(html) && /id="prune-archive-check"/.test(html) &&
+  /id="prune-confirm-phrase"/.test(html) && /id="prune-execute-btn"/.test(html) &&
+  /id="prune-confirm-next"/.test(html) && /id="prune-confirm-cancel"/.test(html));
+check("index.html: tombol eksekusi nonaktif secara bawaan (disabled)",
+  /id="prune-execute-btn"[^>]*disabled/.test(html));
+check("index.html: catatan eksplisit hapus-semua ada (pesan penting ikut terhapus)",
+  /id="prune-deleteall-note"/.test(html) && /Pesan penting ikut terhapus/.test(html));
+check("index.html: tombol Hapus data (pembersihan sebagian) tetap disabled + berlabel belum diaktifkan",
+  /id="prune-delete-btn"[^>]*disabled/.test(html) && /Hapus data \(belum diaktifkan\)/.test(html));
+check("app.js: executeDeleteAll + callPurgeRpc + postPurgeLog terdefinisi",
+  /async function executeDeleteAll\(\)/.test(appJs) && /async function callPurgeRpc\(/.test(appJs) &&
+  /async function postPurgeLog\(/.test(appJs));
+check("app.js: eksekusi memeriksa ulang arsip + seq sebelum tulis",
+  /verifyArchive\(archiveNow, prunePreview\)/.test(appJs) &&
+  /assertDeleteAllFresh\(/.test(appJs) &&
+  /applyDeleteAllMessages\(/.test(appJs));
+check("app.js: kegagalan RPC dilaporkan sebagai parsial, bukan sukses",
+  /rpcStatus = "failed"/.test(appJs) && /SEBAGIAN/.test(appJs));
+check("prune.js: fungsi baru diekspor (checksum, verify, apply, fresh, log)",
+  /archiveChecksum/.test(pruneJs) && /verifyArchive/.test(pruneJs) &&
+  /applyDeleteAllMessages/.test(pruneJs) && /assertDeleteAllFresh/.test(pruneJs) &&
+  /verifyDeleteAllResult/.test(pruneJs) && /buildPurgeLogText/.test(pruneJs));
+check("SQL RPC: fungsi purge_room_attachments, security definer, grant anon",
+  /create or replace function public\.purge_room_attachments/.test(sql) &&
+  /security definer/.test(sql) &&
+  /grant execute on function public\.purge_room_attachments\(text, text, text\[\]\) to anon/.test(sql));
+check("SQL RPC: memeriksa tiket (purgeAuth + nonce) dan Owner di dokumen",
+  /purgeAuth/.test(sql) && /nonce/.test(sql) && /role.*Owner/.test(sql) &&
+  /10 minutes/.test(sql));
+check("SQL RPC: validasi path room/<uuid>.<ext> + allowlist + tidak hapus yang masih dirujuk",
+  /room\/\[0-9a-fA-F\]/.test(sql) && /bucket_id = 'room-files'/.test(sql) &&
+  /skipped_referenced/.test(sql) && /storage\.objects/.test(sql));
+check("SQL RPC: TIDAK ada policy DELETE anon yang luas",
+  !/create policy/i.test(sql) && !/delete.*policy/i.test(sql));
+check("SQL RPC: tidak ada kunci/token apa pun di file",
+  !/prsa_|eyJ[A-Za-z0-9]|service_role/i.test(sql));
 
 console.log("\n" + passed + " lulus, " + failed + " gagal");
 process.exit(failed === 0 ? 0 : 1);
