@@ -92604,7 +92604,7 @@ var $async$mJ=A.r(function(c,d){if(c===1)return A.t(d,r)
 for(;;)switch(s){case 0:m=p.a.ax
 m===$&&A.a()
 s=3
-return A.o(m.m3("attachments/"+a,b),$async$mJ)
+return A.o(m.m3("attachment/"+a,b),$async$mJ)
 case 3:o=d
 n=o.a
 m=o.b
