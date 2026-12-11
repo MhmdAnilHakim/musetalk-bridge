@@ -96950,7 +96950,7 @@ o=p.a
 n=new Uint8Array(A.fa(B.bm.ce(o.c)))
 s=2
 return A.o($.aH5().qt(null,n,B.or,null,o.d,null,B.oy,"application/json",null,B.oI,B.oJ),$async$$0)
-case 2:if(b!=null)q.b.$1(new A.ay1(p))
+case 2:q.b.$1(new A.ay1(p))
 return A.t(null,r)}})
 return A.u($async$$0,r)},
 $S:11}
