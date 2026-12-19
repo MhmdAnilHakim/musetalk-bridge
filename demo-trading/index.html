@@ -34,7 +34,9 @@ Izin yang diminta hanya baca harga dan akun. Kosongkan untuk demo harga publik.<
 <div id="pair"></div>
 <canvas id="chart" width="900" height="420"></canvas>
 <div class="grid" style="margin-top:12px">
-<div><div class="label">HARGA LIVE</div><div class="nilai" id="harga">-</div></div>
+<div><div class="label">HARGA LIVE EXNESS ANDA</div>
+<div class="nilai" id="harga" style="font-size:40px;color:#4ade80">-</div>
+<div class="sub" id="bidask"></div></div>
 <div><div class="label">SUMBER</div><div class="nilai" style="font-size:18px" id="sumber">Binance WebSocket publik</div></div>
 </div></div>
 
@@ -76,8 +78,11 @@ async function sambungExness(){
     const es=new EventSource('/api/tick-stream?akun='+encodeURIComponent(badan.nomor_akun));
     es.onmessage=e=>{
       const tick=JSON.parse(e.data),t=tick[pairAktif];
-      if(t){document.getElementById('harga').textContent=t.bid;
-        document.getElementById('sumber').textContent='WebSocket Exness akun Anda';}
+      if(t){document.getElementById('harga').textContent=Number(t.bid).toLocaleString('en-US');
+        document.getElementById('bidask').textContent='BID '+t.bid+' · ASK '+t.ask+' · '+pairAktif+' ('+namaKode(pairAktif)+')';
+        document.getElementById('sumber').textContent='WebSocket Exness akun Anda — real-time';
+        if(candles.length){const k=candles[candles.length-1];
+          k.c=t.bid;k.h=Math.max(k.h,t.bid);k.l=Math.min(k.l,t.bid);gambar();}}
     };
   }
 }
