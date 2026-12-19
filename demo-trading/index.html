@@ -851,6 +851,21 @@ body.tema-terang textarea{background:#f0f3fa;color:#131722;
 body.tema-terang button.alat,body.tema-terang .chip-daftar{
  color:#131722}
 #status-simpan{white-space:nowrap}
+.baris-pantau .kanan-pantau{flex:none;max-width:42%}
+.baris-pantau .ubah-pantau{white-space:nowrap}
+.baris-watch .harga,.baris-watch .ubah{white-space:nowrap;
+font-variant-numeric:tabular-nums}
+@media(max-width:760px){
+  .baris-pantau{gap:8px}
+  .baris-pantau .ikon-instrumen{width:36px;height:36px;font-size:12px}
+  .baris-pantau .harga-pantau{font-size:14px}
+  .baris-pantau .ubah-pantau{font-size:12px}
+  .aksi-pantau button{padding:2px 2px;font-size:12px}
+  .kolom-watchlist,.baris-watch{
+    grid-template-columns:minmax(0,1fr) 66px 50px 54px;
+    gap:3px;padding:4px 8px;font-size:11px}
+  .baris-watch .simbol{font-size:12px}
+}
 @media(max-width:760px){
   .menu-melayang:not(#menu-klik-kanan):not(#menu-legenda){
     left:2vw!important;right:2vw!important;width:auto!important;
@@ -1425,6 +1440,7 @@ M45:2700000,H1:3600000,H2:7200000,H3:10800000,H4:14400000,
 H6:21600000,H8:28800000,H12:43200000,D1:86400000,W1:604800000,
 MN1:2592000000};
 let sumberCandle='',galatCandle='',terhubungExness=false;
+let labelSumberCandle='';
 let perubahanHarian={},muatKe=0,memuatCandle=false;
 // Cache candle di halaman per instrumen+timeframe: ganti timeframe
 // bolak-balik tidak memukul batas candle/Exness 429 berulang, dan
@@ -2060,7 +2076,9 @@ function gambarLegenda(){
   const kepala=[a.statusNama===0?'':labelAktif,
     a.statusInterval===0?'':tfNama(tfLabel),
     a.statusDeskripsi===0?'':namaAktif].filter(Boolean).join(' · ');
-  if(!candles.length){el.innerHTML='<b>'+escHtml(kepala)+'</b>';return;}
+  if(!candles.length){el.innerHTML='<b>'+escHtml(kepala)+'</b>'+
+   (labelSumberCandle?'<div class="sub">'+
+    escHtml(labelSumberCandle)+'</div>':'');return;}
   const idx=(indeksLegenda!==null&&candles[indeksLegenda])?
     indeksLegenda:candles.length-1;
   const k=candles[idx];
@@ -2105,6 +2123,8 @@ function gambarLegenda(){
        (nilai?' = '+nilai:''));
     }).join(' · ')+'</div>';
   }
+  if(labelSumberCandle)html+='<div class="sub">'+
+   escHtml(labelSumberCandle)+'</div>';
   el.innerHTML=html;
 }
 function kategoriDariSimbol(sym){
@@ -2336,6 +2356,7 @@ function pakaiCacheCandleHalaman(alasan){
   if(!simpan||!simpan.candles.length)return false;
   candles=simpan.candles.map(c=>Object.assign({},c));
   sumberCandle=simpan.sumber;galatCandle='';memuatCandle=false;
+  labelSumberCandle='Candle dari cache halaman ini';
   document.getElementById('sumber').textContent=
     'Candle '+tfNama(tfLabel)+' dari cache halaman ini'+
     (alasan?' — muat ulang gagal: '+alasan:'');
@@ -2400,6 +2421,48 @@ async function muatRiwayat(percobaan){
   let galatExness='',cobaLagiSesudah=0;
   const tfMinta=tfLabel.startsWith('X')&&tfDasarKhusus?
     tfDasarKhusus:tfLabel;
+  const pairMinta=pairAktif,tfMintaLabel=tfLabel;
+  let exnessSelesai=false,cadanganTampil=false;
+  function tampilCandleBaru(daftar,sumber,label){
+    candles=daftar;sumberCandle=sumber;labelSumberCandle=label;
+    document.getElementById('sumber').textContent=label;
+    cacheCandleHalaman[pairMinta+'|'+tfMintaLabel]={
+      candles:candles.map(c=>Object.assign({},c)),
+      sumber:sumber,pada:Date.now()};
+    if(candles.length)document.getElementById('harga').textContent=
+      Number(candles[candles.length-1].c).toLocaleString('en-US');
+    memuatCandle=false;galatCandle='';
+    gambar();gambarLegenda();setup();
+    if(sumber==='publik')sambung();
+  }
+  async function ambilPublik(limit){
+    const r=await fetch('/api/candle-publik?instrumen='+
+      encodeURIComponent(pairMinta)+'&tf='+tfMintaLabel+
+      '&limit='+limit);
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok||!Array.isArray(d.candles)||!d.candles.length)
+      throw new Error(d.galat||'candle publik cadangan tidak tersedia');
+    let daftar=d.candles.map(c=>({t:+c.t,o:+c.o,h:+c.h,l:+c.l,
+      c:+c.c,v:+c.v||0}));
+    if(tfMintaLabel.startsWith('X')||TF_PETA[tfMintaLabel].dasar)
+      daftar=gabungCandlePublik(daftar,tfMintaLabel);
+    return {daftar:daftar,
+      label:(d.sumber||'Candle publik Binance')+' · '+
+       tfNama(tfMintaLabel)};
+  }
+  // Cadangan publik 300 candle jalan PARALEL dengan Exness: chart
+  // awal tidak menunggu Exness lambat/502 sampai ~1 menit. Bila
+  // cadangan tampil dulu labelnya jujur "cadangan, menyegarkan
+  // Exness"; candle Exness menggantikannya begitu tiba.
+  const janjiPublik=(PUBLIK_BINANCE[pairAktif]&&
+    TF_PETA[tfLabel].binance)?ambilPublik(300).then(hasil=>{
+      if(ke===muatKe&&!exnessSelesai){
+        cadanganTampil=true;
+        tampilCandleBaru(hasil.daftar,'publik',
+          hasil.label+' — cadangan, menyegarkan Exness…');
+      }
+      return hasil;
+    }).catch(e=>({galat:String(e.message||e)})):null;
   if(CANDLE_EXNESS.includes(pairAktif)){
     try{
       const r=await fetch('/api/candle?instrumen='+
@@ -2407,20 +2470,13 @@ async function muatRiwayat(percobaan){
       const d=await r.json().catch(()=>({}));
       if(ke!==muatKe)return;
       if(r.ok&&Array.isArray(d.candles)&&d.candles.length){
-        candles=d.candles.map(c=>({t:+c.t,o:+c.o,h:+c.h,l:+c.l,
+        exnessSelesai=true;
+        let daftar=d.candles.map(c=>({t:+c.t,o:+c.o,h:+c.h,l:+c.l,
           c:+c.c,v:+c.v||0}));
-        if(tfMinta!==tfLabel)candles=gabungCandlePublik(candles,tfLabel);
-        sumberCandle='exness';
-        document.getElementById('sumber').textContent=
+        if(tfMinta!==tfLabel)daftar=gabungCandlePublik(daftar,tfLabel);
+        tampilCandleBaru(daftar,'exness',
           (d.sumber||'Candle Exness akun Anda')+' · '+tfNama(tfLabel)+
-          (d.cache?' · cache singkat':'');
-        const akhir=candles[candles.length-1];
-        document.getElementById('harga').textContent=
-          Number(akhir.c).toLocaleString('en-US');
-        cacheCandleHalaman[pairAktif+'|'+tfLabel]={
-          candles:candles.map(c=>Object.assign({},c)),
-          sumber:'exness',pada:Date.now()};
-        memuatCandle=false;gambar();gambarLegenda();setup();
+          (d.cache?' · cache singkat':''));
         return;
       }
       galatExness=d.galat||('candle Exness gagal ('+r.status+')');
@@ -2428,38 +2484,23 @@ async function muatRiwayat(percobaan){
     }catch(e){galatExness='server candle tidak terjangkau';}
     if(ke!==muatKe)return;
   }
-  if(PUBLIK_BINANCE[pairAktif]&&TF_PETA[tfLabel].binance){
-    // Cadangan publik berlabel lewat server (browser bisa ditolak
-    // Binance 451); hanya bila Exness belum tersambung/gagal.
-    try{
-      const r=await fetch('/api/candle-publik?instrumen='+
-        encodeURIComponent(pairAktif)+'&tf='+tfLabel);
-      const d=await r.json().catch(()=>({}));
-      if(ke!==muatKe)return;
-      if(r.ok&&Array.isArray(d.candles)&&d.candles.length){
-        candles=d.candles.map(c=>({t:+c.t,o:+c.o,h:+c.h,l:+c.l,
-          c:+c.c,v:+c.v||0}));
-        if(tfLabel.startsWith('X')||TF_PETA[tfLabel].dasar)
-          candles=gabungCandlePublik(candles,tfLabel);
-        sumberCandle='publik';
-        document.getElementById('sumber').textContent=
-          (d.sumber||'Candle publik Binance')+' · '+tfNama(tfLabel)+
-          (galatExness?' — Exness: '+galatExness:'');
-        cacheCandleHalaman[pairAktif+'|'+tfLabel]={
-          candles:candles.map(c=>Object.assign({},c)),
-          sumber:'publik',pada:Date.now()};
-        document.getElementById('harga').textContent=
-          Number(candles[candles.length-1].c).toLocaleString('en-US');
-        memuatCandle=false;gambar();gambarLegenda();setup();sambung();
-        return;
-      }
-      galatExness=(galatExness?galatExness+'; ':'')+
-        (d.galat||'candle publik cadangan tidak tersedia');
-    }catch(e){
-      if(ke!==muatKe)return;
-      galatExness=(galatExness?galatExness+'; ':'')+
-        'candle publik cadangan tidak terjangkau';
+  exnessSelesai=true;
+  if(janjiPublik){
+    const hasil=await janjiPublik;
+    if(ke!==muatKe)return;
+    if(hasil&&hasil.daftar){
+      tampilCandleBaru(hasil.daftar,'publik',hasil.label+
+        (galatExness?' — cadangan, Exness: '+galatExness:''));
+      // Riwayat penuh 1000 menyusul di latar, label tetap cadangan.
+      ambilPublik(1000).then(penuh=>{
+        if(ke===muatKe&&sumberCandle==='publik')
+          tampilCandleBaru(penuh.daftar,'publik',penuh.label+
+           (galatExness?' — cadangan, Exness: '+galatExness:''));
+      }).catch(()=>{});
+      return;
     }
+    galatExness=(galatExness?galatExness+'; ':'')+
+      ((hasil&&hasil.galat)||'candle publik cadangan tidak tersedia');
   }
   if(simbol){
     // Cadangan terakhir: Binance langsung dari browser.
@@ -4024,9 +4065,13 @@ const JENIS_SINKRON=['objek-gambar','alert-harga','tata-letak',
  'profil-pengaturan','trade-paper','copilot-lokal','obrolan-lokal',
  'notifikasi-dibaca','jam-dagang','log-alert','penyaring-pine'];
 let antreSimpanServer={},timerSimpanServer=null,sinkronSiap=false;
+let statusSimpanTeks='',timerSimpanUlang=null;
 function statusSimpan(teks){
- const el=document.getElementById('status-simpan');
- if(el)el.textContent=teks;}
+ statusSimpanTeks=teks;
+ ['status-simpan','status-simpan-pantau'].forEach(id=>{
+  const el=document.getElementById(id);
+  if(el){el.textContent=teks;
+   el.style.color=/gagal|ditolak/.test(teks)?'#f7b731':'';}});}
 function jadwalSimpanServer(jenis,nilai){
  if(!JENIS_SINKRON.includes(jenis))return;
  antreSimpanServer[jenis]=nilai;
@@ -4041,11 +4086,23 @@ async function kirimSimpanServer(){
   const r=await fetch('/api/data-pengguna',{method:'POST',
    headers:{'Content-Type':'application/json'},
    body:JSON.stringify({data})});
-  if(!r.ok)throw new Error(r.status);
-  statusSimpan('· tersimpan di server');
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(d.galat||('server '+r.status));
+  const ditolak=Array.isArray(d.ditolak)?d.ditolak:[];
+  // Jenis ditolak tidak diantre ulang (tidak meracuni jenis lain);
+  // sisanya terbukti tersimpan di server.
+  statusSimpan(ditolak.length?
+   '· tersimpan di server, '+ditolak.length+' jenis ditolak: '+
+   ditolak.map(x=>x.jenis+' ('+x.alasan+')').join(', '):
+   '· tersimpan di server');
  }catch(e){
   Object.assign(antreSimpanServer,data);
-  statusSimpan('· tersimpan lokal (server gagal)');
+  statusSimpan('· tersimpan lokal, server gagal ('+
+   String(e.message||e)+') — dicoba lagi otomatis');
+  clearTimeout(timerSimpanUlang);
+  timerSimpanUlang=setTimeout(()=>{
+   if(sinkronSiap&&Object.keys(antreSimpanServer).length)
+    kirimSimpanServer();},8000);
  }}
 function tulisSimpan(jenis,nilai){try{localStorage.setItem(
  kunciPengguna(jenis),JSON.stringify(nilai));}catch(e){}
@@ -4079,7 +4136,8 @@ async function muatDataServer(nama){
    statusSimpan(Object.keys(migrasi).length?
     '· memindahkan data lokal ke server…':'· penyimpanan server siap');
   }
- }catch(e){statusSimpan('· data lokal (server gagal)');}
+ }catch(e){statusSimpan('· data lokal, server gagal ('+
+  String(e.message||e)+')');}
  sinkronSiap=true;
  if(Object.keys(antreSimpanServer).length)kirimSimpanServer();
 }
@@ -4552,6 +4610,31 @@ function renderDetail(){
   'tampil. Data yang belum tersedia ditandai apa adanya, tanpa '+
   'proksi diam-diam.</div>';
 }
+function labelAktual(e){
+ if(e&&e.actual!==undefined&&e.actual!==null&&
+    String(e.actual).trim()!=='')return String(e.actual);
+ const t=e?new Date(e.date).getTime():0;
+ return t>Date.now()?'belum rilis':'belum tersedia';}
+function statusKalender(events){
+ const sumber=(events&&events.sumber)||
+  'Kalender ekonomi publik lewat server';
+ if(!events||!events.length)
+  return 'Status: kalender kosong dari sumber publik saat ini'+
+   (events&&events.galat?' ('+events.galat+')':'')+
+   '. Sumber: '+sumber+'.';
+ const kini=Date.now();
+ const terurut=events.slice().sort(
+  (a,b)=>new Date(a.date)-new Date(b.date));
+ const berikut=terurut.find(e=>new Date(e.date).getTime()>kini);
+ const dekat=terurut.filter(
+  e=>new Date(e.date).getTime()>kini-24*3600000);
+ return 'Status: '+events.length+' peristiwa minggu ini, '+
+  dekat.length+' dalam jendela 24 jam terakhir ke depan. '+
+  (berikut?('Berikutnya: '+berikut.country+' '+berikut.title+' '+
+   new Date(berikut.date).toLocaleString('id-ID')+' WIB. '):
+   'Tidak ada peristiwa berikutnya dalam jendela minggu ini '+
+   '(akhir pekan/libur kalender bisa kosong). ')+
+  'Sumber: '+sumber+'.';}
 async function muatKalender(){
  if(kalenderNews)return kalenderNews;
  // Lewat server terikat sesi: fetch langsung dari browser kena
@@ -4562,6 +4645,8 @@ async function muatKalender(){
   if(!r.ok)throw new Error(d.galat||('kalender '+r.status));
   kalenderNews=Array.isArray(d.events)?d.events:[];
   kalenderNews.sumber=d.sumber||'Kalender ekonomi publik lewat server';
+  kalenderNews.statusServer=d.status||'';
+  kalenderNews.berikutnya=d.berikutnya||null;
  }catch(e){kalenderNews=[];kalenderNews.galat=String(e.message||e);}
  return kalenderNews;
 }
@@ -4578,22 +4663,31 @@ function renderBerita(){
    return;
   }
   const kini=Date.now();
-  const dekat=events.filter(e=>new Date(e.date).getTime()>kini-6*3600000)
+  const dekat=events.filter(e=>new Date(e.date).getTime()>kini-24*3600000)
    .slice(0,40);
-  w.innerHTML='<p class="sub" style="padding:8px 10px">Sumber: '+
-   escHtml(events.sumber||'Kalender ekonomi publik lewat server')+
-   '</p>'+dekat.map(e=>{
+  const kepala='<p class="sub" style="padding:8px 10px" '+
+   'role="status">'+escHtml(statusKalender(events))+'</p>';
+  if(!dekat.length){
+   w.innerHTML=kepala+'<div class="kosong">Tidak ada berita '+
+    'terjadwal dalam jendela ini. Kalender minggu ini dari sumber '+
+    'publik sudah lewat/kosong (akhir pekan bisa kosong); '+
+    'peristiwa berikutnya tampil di status di atas bila ada.'+
+    '<br><button class="alat" onclick='+
+    '"kalenderNews=null;renderBerita()">Coba lagi</button></div>';
+   return;
+  }
+  w.innerHTML=kepala+dekat.map(e=>{
    const waktu=new Date(e.date);
    return '<div class="baris-berita"><div><b>'+escHtml(e.country)+
     '</b> '+escHtml(e.title)+'<div class="sub">'+
     waktu.toLocaleString('id-ID',{weekday:'short',day:'2-digit',
      month:'short',hour:'2-digit',minute:'2-digit'})+
     ' · dampak '+escHtml(e.impact||'-')+'</div>'+
-    '<div class="sub">Aktual '+(e.actual||'-')+' · Perkiraan '+
-    (e.forecast||'-')+' · Sebelumnya '+(e.previous||'-')+
+    '<div class="sub">Aktual '+escHtml(labelAktual(e))+
+    ' · Perkiraan '+(e.forecast||'belum tersedia')+
+    ' · Sebelumnya '+(e.previous||'belum tersedia')+
     '</div></div></div>';
-  }).join('')||'<div class="kosong">Tidak ada berita terjadwal '+
-   'dalam jendela kalender ini.</div>';
+  }).join('');
  });
 }
 // ---------- perhitungan analisis ----------
@@ -6326,7 +6420,15 @@ function renderUpdateTerkini(){
   const kini=Date.now();
   const dekat=events.filter(e=>
    new Date(e.date).getTime()>kini-24*3600000).slice(0,30);
-  el.innerHTML=dekat.map(e=>{
+  const kepala='<p class="sub" role="status">'+
+   escHtml(statusKalender(events))+'</p>';
+  if(!dekat.length){
+   el.innerHTML=kepala+'<div class="kosong">Tidak ada berita '+
+    'terjadwal dalam jendela ini (akhir pekan kalender bisa '+
+    'kosong).</div>';
+   return;
+  }
+  el.innerHTML=kepala+dekat.map(e=>{
    const waktu=new Date(e.date);
    return '<div class="kartu-berita"><div class="sub">'+
     waktu.toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit'})+
@@ -6334,10 +6436,10 @@ function renderUpdateTerkini(){
     ' · Kalender ekonomi (sumber publik) · '+escHtml(e.country)+
     ' · dampak '+escHtml(e.impact||'-')+'</div><b>'+
     escHtml(e.title)+'</b><div class="sub">Aktual '+
-    (e.actual||'-')+' · Perkiraan '+(e.forecast||'-')+
-    ' · Sebelumnya '+(e.previous||'-')+'</div></div>';
-  }).join('')||'<div class="kosong">Tidak ada berita terjadwal '+
-   'dalam jendela kalender ini.</div>';
+    escHtml(labelAktual(e))+' · Perkiraan '+
+    (e.forecast||'belum tersedia')+' · Sebelumnya '+
+    (e.previous||'belum tersedia')+'</div></div>';
+  }).join('');
  });
 }
 function profilMenu(aksi){
@@ -7210,7 +7312,8 @@ async function renderKalenderZona3(w){
     t.toLocaleString('id-ID',{weekday:'short',day:'2-digit',
      month:'short',hour:'2-digit',minute:'2-digit'})+' WIB'+
     (t.getTime()<kini?' · sudah lewat':'')+'</span><span class="sub">'+
-    'Aktual '+(e.actual||'-')+' · Perkiraan '+(e.forecast||'-')+
+    'Aktual '+escHtml(labelAktual(e))+' · Perkiraan '+
+    (e.forecast||'belum tersedia')+
     ' · Sebelumnya '+(e.previous||'-')+'</span></span></div>';
   }).join('')+
   '<button class="alat" onclick="bukaTabAnalisis(\'fundamental\')">'+
@@ -7231,14 +7334,17 @@ async function renderKomunitasZona3(w){
   await muatKalender();
   if(panelZona3!=='komunitas'||tabKomunitasZona3!=='berita')return;
   const isi=w.querySelector('.isi-zona3');if(!isi)return;
-  isi.innerHTML=(kalenderNews&&kalenderNews.length)?
-   kalenderNews.slice(0,40).map(e=>'<div class="baris-pohon">'+
+  const dekatK=(kalenderNews||[]).filter(e=>
+   new Date(e.date).getTime()>Date.now()-24*3600000).slice(0,40);
+  isi.innerHTML='<p class="sub" role="status">'+
+   escHtml(statusKalender(kalenderNews))+'</p>'+
+   (dekatK.length?dekatK.map(e=>'<div class="baris-pohon">'+
     '<span class="nama-pohon"><b>'+escHtml(e.title||'')+'</b>'+
     '<span class="sub">'+escHtml(e.country||'')+' · '+
-    new Date(e.date).toLocaleString('id-ID')+' WIB</span></span></div>')
-    .join('')
-   :'<div class="kosong">Berita kalender belum tersedia dari sumber '+
-    'publik saat ini.</div>';
+    new Date(e.date).toLocaleString('id-ID')+' WIB · Aktual '+
+    escHtml(labelAktual(e))+'</span></span></div>').join('')
+   :'<div class="kosong">Tidak ada berita terjadwal dalam '+
+    'jendela ini (akhir pekan kalender bisa kosong).</div>');
   return;
  }
  const ide=bacaSimpan('ide-chart',[]);
@@ -9347,6 +9453,10 @@ function htmlDaftarPantau(){
   'aria-label="Pengaturan kolom" onclick="gambarMenuKolomPantau();'+
   'toggleMenu(\'menu-kolom-pantau\',this)">⋯</button></div>'+
   htmlAlamatServer()+htmlStripKunci()+
+  '<p class="sub" id="status-simpan-pantau" role="status">'+
+  escHtml(statusSimpanTeks||'· penyimpanan server: menunggu masuk')+
+  '</p><button class="alat" onclick="kirimSimpanServer()">'+
+  'Coba simpan ke server lagi</button>'+
   '<p class="sub">Tekan ＋ untuk menambah simbol, ✕ untuk '+
   'mengurangi, ▲▼ untuk urutan. Tersimpan di akun Anda. Harga '+
   'Exness bila kunci tersambung; selain itu harga publik berlabel '+
