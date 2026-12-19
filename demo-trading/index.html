@@ -43,6 +43,21 @@ Izin yang diminta hanya baca harga dan akun. Kosongkan untuk demo harga publik.<
 setelah actual rilis. Tersedia di versi penuh.</p></div>
 
 <script>
+const KODE={
+XAUUSD:'Emas vs Dolar AS',XAGUSD:'Perak vs Dolar AS',BTCUSD:'Bitcoin vs Dolar AS',
+ETHUSD:'Ethereum vs Dolar AS',USTEC:'Indeks Nasdaq 100',US500:'Indeks S&P 500',
+US30:'Indeks Dow Jones',EURUSD:'Euro vs Dolar AS',GBPUSD:'Pound vs Dolar AS',
+USDJPY:'Dolar AS vs Yen Jepang',AUDUSD:'Dolar Australia vs Dolar AS',
+USDCAD:'Dolar AS vs Dolar Kanada',USDCHF:'Dolar AS vs Franc Swiss',
+NZDUSD:'Dolar Selandia Baru vs Dolar AS',EURGBP:'Euro vs Pound',
+EURJPY:'Euro vs Yen Jepang',GBPJPY:'Pound vs Yen Jepang',
+USOIL:'Minyak mentah AS',UKOIL:'Minyak Brent',DXY:'Indeks Dolar AS',
+XPTUSD:'Platinum vs Dolar AS',XPDUSD:'Paladium vs Dolar AS',
+DE30:'Indeks Jerman DAX',UK100:'Indeks Inggris FTSE 100',
+JP225:'Indeks Jepang Nikkei 225',HK50:'Indeks Hong Kong Hang Seng',
+AUS200:'Indeks Australia ASX 200',FR40:'Indeks Prancis CAC 40',
+STOXX50:'Indeks Eropa Euro Stoxx 50'};
+function namaKode(k){return KODE[k]||k;}
 const PAIR=[['BTCUSD','btcusdt'],['ETHUSD','ethusdt'],['SOLUSD','solusdt'],['XRPUSD','xrpusdt'],['XAUUSD','paxgusdt'],['XAGUSD','']];
 let pairAktif='BTCUSD', simbol='btcusdt', candles=[], ws=null;
 async function sambungExness(){
@@ -75,7 +90,7 @@ function hapusKunci(){
 }
 function gambarPair(){
   document.getElementById('pair').innerHTML=PAIR.map(([p])=>
-    '<button class="alat'+(p===pairAktif?' aktif':'')+'" onclick="pilihPair(\''+p+'\')">'+p+'</button>').join('');
+    '<button class="alat'+(p===pairAktif?' aktif':'')+'" onclick="pilihPair(\''+p+'\')">'+p+' · '+namaKode(p)+'</button>').join('');
 }
 async function muatRiwayat(){
   if(!simbol){document.getElementById('harga').textContent='segera';document.getElementById('sumber').textContent='Sumber publik berkala (versi penuh: Exness pengguna)';candles=[];gambar();return;}
@@ -120,7 +135,7 @@ function setup(){
   const cs=candles.slice(-50),harga=cs[cs.length-1].c;
   const swingLow=Math.min(...cs.map(c=>c.l)),swingHigh=Math.max(...cs.map(c=>c.h));
   document.getElementById('setup').textContent=
-    pairAktif+' harga '+harga.toFixed(2)+' · POI bawah (swing low) '+swingLow.toFixed(2)+
+    pairAktif+' ('+namaKode(pairAktif)+') harga '+harga.toFixed(2)+' · POI bawah (swing low) '+swingLow.toFixed(2)+
     ' · POI atas (swing high) '+swingHigh.toFixed(2)+
     '. Setup penuh dengan AOI, SL, TP, dan lot tersedia di versi pemasangan.';
 }
