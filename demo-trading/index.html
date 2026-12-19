@@ -17,11 +17,13 @@ input{background:#111;color:#eee;border:1px solid #333;border-radius:8px;padding
 bukan sinyal dan bukan janji profit. Trading berisiko kehilangan modal.</p>
 
 <div class="kartu"><b>🔑 Kunci API Exness Anda (opsional, versi penuh)</b>
-<p class="sub">Kunci Anda tersimpan hanya di browser ini dan tidak pernah dikirim ke server kami.
-Untuk demo publik, kosongkan saja dan harga publik tetap berjalan.</p>
+<p class="sub">Kredensial tersimpan terenkripsi di server dan tidak ditampilkan lagi.
+Izin yang diminta hanya baca harga dan akun. Kosongkan untuk demo harga publik.</p>
 <input id="api-key" placeholder="API Key Exness Anda" autocomplete="off">
-<input id="api-secret" type="password" placeholder="Private Key / Secret Anda" autocomplete="off">
-<button class="alat" onclick="simpanKunci()">Simpan di browser ini</button>
+<input id="api-secret" type="password" placeholder="Private Key Exness Anda" autocomplete="off">
+<input id="nomor-akun" placeholder="Nomor akun Exness Anda" autocomplete="off">
+<input id="access-point" placeholder="Access point akun Anda (dari Exness)" autocomplete="off">
+<button class="alat" onclick="sambungExness()">Sambungkan ke WebSocket Exness</button>
 <button class="alat" onclick="hapusKunci()">Hapus kunci</button>
 <p class="sub" id="status-kunci"></p></div>
 
@@ -43,6 +45,24 @@ setelah actual rilis. Tersedia di versi penuh.</p></div>
 <script>
 const PAIR=[['BTCUSD','btcusdt'],['ETHUSD','ethusdt'],['SOLUSD','solusdt'],['XRPUSD','xrpusdt'],['XAUUSD','paxgusdt'],['XAGUSD','']];
 let pairAktif='BTCUSD', simbol='btcusdt', candles=[], ws=null;
+async function sambungExness(){
+  const badan={api_key:document.getElementById('api-key').value,
+    private_key:document.getElementById('api-secret').value,
+    nomor_akun:document.getElementById('nomor-akun').value,
+    access_point:document.getElementById('access-point').value};
+  const r=await fetch('/api/koneksi',{method:'POST',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify(badan)});
+  const d=await r.json();
+  document.getElementById('status-kunci').textContent=d.pesan||d.galat||'';
+  if(d.ok){
+    const es=new EventSource('/api/tick-stream?akun='+encodeURIComponent(badan.nomor_akun));
+    es.onmessage=e=>{
+      const tick=JSON.parse(e.data),t=tick[pairAktif];
+      if(t){document.getElementById('harga').textContent=t.bid;
+        document.getElementById('sumber').textContent='WebSocket Exness akun Anda';}
+    };
+  }
+}
 function simpanKunci(){
   localStorage.setItem('demo-api-key',document.getElementById('api-key').value);
   localStorage.setItem('demo-api-secret',document.getElementById('api-secret').value);
