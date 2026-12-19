@@ -1,0 +1,108 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Demo Dashboard Trading — Analisis Mandiri</title>
+<style>
+*{box-sizing:border-box}body{font-family:sans-serif;background:#0a0a0a;color:#eee;margin:0;padding:20px 16px 60px}
+.kartu{background:#141414;border:1px solid #262626;border-radius:16px;padding:18px;margin:14px 0}
+.label{color:#999;letter-spacing:2px;font-size:12px}.sub{color:#aaa}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.nilai{font-size:26px;font-weight:700}
+button.alat{background:#222;color:#eee;border:1px solid #333;border-radius:999px;padding:10px 14px;margin:4px;cursor:pointer}
+button.alat.aktif{background:#f59e0b;color:#000;font-weight:700}
+canvas{width:100%;height:420px;background:#0f0f0f;border:1px solid #262626;border-radius:12px}
+input{background:#111;color:#eee;border:1px solid #333;border-radius:8px;padding:12px;width:100%;margin:6px 0}
+</style></head><body>
+<p class="label">DEMO PUBLIK · ANALISIS MANDIRI</p>
+<h1>Dashboard Trading SMC · ICT · MSNR · ALCHEMIST</h1>
+<p class="sub">Harga bergerak real-time dari sumber publik. Ini alat analisis dan belajar membaca pasar,
+bukan sinyal dan bukan janji profit. Trading berisiko kehilangan modal.</p>
+
+<div class="kartu"><b>🔑 Kunci API Exness Anda (opsional, versi penuh)</b>
+<p class="sub">Kunci Anda tersimpan hanya di browser ini dan tidak pernah dikirim ke server kami.
+Untuk demo publik, kosongkan saja dan harga publik tetap berjalan.</p>
+<input id="api-key" placeholder="API Key Exness Anda" autocomplete="off">
+<input id="api-secret" type="password" placeholder="Private Key / Secret Anda" autocomplete="off">
+<button class="alat" onclick="simpanKunci()">Simpan di browser ini</button>
+<button class="alat" onclick="hapusKunci()">Hapus kunci</button>
+<p class="sub" id="status-kunci"></p></div>
+
+<div class="kartu"><b>Chart live</b>
+<div id="pair"></div>
+<canvas id="chart" width="900" height="420"></canvas>
+<div class="grid" style="margin-top:12px">
+<div><div class="label">HARGA LIVE</div><div class="nilai" id="harga">-</div></div>
+<div><div class="label">SUMBER</div><div class="nilai" style="font-size:18px" id="sumber">Binance WebSocket publik</div></div>
+</div></div>
+
+<div class="kartu"><b>🎯 Setup Entry Manual</b>
+<p class="sub" id="setup">Menunggu data candle…</p></div>
+
+<div class="kartu"><b>🌍 Analisis Fundamental</b>
+<p class="sub">Kalender ekonomi, rantai news per mata uang, prediksi sebelum news, dan vonis BUY/SELL
+setelah actual rilis. Tersedia di versi penuh.</p></div>
+
+<script>
+const PAIR=[['BTCUSD','btcusdt'],['ETHUSD','ethusdt'],['SOLUSD','solusdt'],['XRPUSD','xrpusdt'],['XAUUSD','paxgusdt'],['XAGUSD','']];
+let pairAktif='BTCUSD', simbol='btcusdt', candles=[], ws=null;
+function simpanKunci(){
+  localStorage.setItem('demo-api-key',document.getElementById('api-key').value);
+  localStorage.setItem('demo-api-secret',document.getElementById('api-secret').value);
+  document.getElementById('status-kunci').textContent='Kunci tersimpan hanya di browser ini.';
+}
+function hapusKunci(){
+  localStorage.removeItem('demo-api-key');localStorage.removeItem('demo-api-secret');
+  document.getElementById('api-key').value='';document.getElementById('api-secret').value='';
+  document.getElementById('status-kunci').textContent='Kunci dihapus dari browser ini.';
+}
+function gambarPair(){
+  document.getElementById('pair').innerHTML=PAIR.map(([p])=>
+    '<button class="alat'+(p===pairAktif?' aktif':'')+'" onclick="pilihPair(\''+p+'\')">'+p+'</button>').join('');
+}
+async function muatRiwayat(){
+  if(!simbol){document.getElementById('harga').textContent='segera';document.getElementById('sumber').textContent='Sumber publik berkala (versi penuh: Exness pengguna)';candles=[];gambar();return;}
+  const r=await fetch('https://api.binance.com/api/v3/klines?symbol='+simbol.toUpperCase()+'&interval=15m&limit=200');
+  const d=await r.json();
+  candles=d.map(c=>({o:+c[1],h:+c[2],l:+c[3],c:+c[4]}));
+  gambar(); setup();
+}
+function pilihPair(p){
+  pairAktif=p;simbol=PAIR.find(x=>x[0]===p)[1];gambarPair();muatRiwayat();sambung();
+}
+function sambung(){
+  if(ws)ws.close();
+  if(!simbol)return;
+  ws=new WebSocket('wss://stream.binance.com:9443/ws/'+simbol+'@miniTicker');
+  ws.onmessage=e=>{
+    const d=JSON.parse(e.data), harga=+d.c;
+    document.getElementById('harga').textContent=harga.toLocaleString('en-US');
+    if(candles.length){const k=candles[candles.length-1];k.c=harga;k.h=Math.max(k.h,harga);k.l=Math.min(k.l,harga);gambar();}
+  };
+}
+function gambar(){
+  const cv=document.getElementById('chart'),ctx=cv.getContext('2d');
+  const W=cv.width,H=cv.height;ctx.clearRect(0,0,W,H);
+  if(!candles.length)return;
+  const hi=Math.max(...candles.map(c=>c.h)),lo=Math.min(...candles.map(c=>c.l));
+  const Y=v=>10+(hi-v)/(hi-lo)*(H-20), langkah=(W-90)/candles.length;
+  ctx.strokeStyle='#2a2a2a';ctx.fillStyle='#d1d5db';ctx.font='14px sans-serif';
+  for(let g=0;g<=10;g++){const v=lo+(hi-lo)*g/10,y=Y(v);
+    ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W-88,y);ctx.stroke();
+    ctx.fillText(v.toFixed(2),W-84,y+5);}
+  candles.forEach((c,i)=>{
+    const x=8+i*langkah,naik=c.c>=c.o;
+    ctx.strokeStyle=ctx.fillStyle=naik?'#4ade80':'#f87171';
+    ctx.beginPath();ctx.moveTo(x,Y(c.h));ctx.lineTo(x,Y(c.l));ctx.stroke();
+    ctx.fillRect(x-langkahl()/2,Y(Math.max(c.o,c.c)),langkahl(),Math.max(2,Math.abs(Y(c.o)-Y(c.c))));
+  });
+  function langkahl(){return Math.max(2,langkah*0.62);}
+}
+function setup(){
+  if(candles.length<30)return;
+  const cs=candles.slice(-50),harga=cs[cs.length-1].c;
+  const swingLow=Math.min(...cs.map(c=>c.l)),swingHigh=Math.max(...cs.map(c=>c.h));
+  document.getElementById('setup').textContent=
+    pairAktif+' harga '+harga.toFixed(2)+' · POI bawah (swing low) '+swingLow.toFixed(2)+
+    ' · POI atas (swing high) '+swingHigh.toFixed(2)+
+    '. Setup penuh dengan AOI, SL, TP, dan lot tersedia di versi pemasangan.';
+}
+gambarPair();muatRiwayat();sambung();
+</script></body></html>
