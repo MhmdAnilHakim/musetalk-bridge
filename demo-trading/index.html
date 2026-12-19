@@ -1278,36 +1278,87 @@ font-variant-numeric:tabular-nums}
  <div class="baris-menu">Pro · belum tersedia</div>
 </div>
 <script>
-// Halaman tetap GitHub Pages: data dari server HP lewat alamat
-// tunnel yang bisa diatur pengguna dan tersimpan di browser ini
-// (per pengguna sesudah masuk). Tanpa alamat, API relatif ke asal
-// halaman ini (server HP langsung). Kunci tidak ada di GitHub.
-let alamatServer='';
+// Halaman tetap GitHub Pages: alamat tunnel server HP terkini
+// diterbitkan pelaksana ke server.json di folder yang sama, halaman
+// membacanya sendiri. Boss tidak perlu menempel alamat. Kolom manual
+// hanya cadangan tersembunyi di pengaturan. Kunci tidak ada di GitHub.
+let alamatServer='',alamatManual=false,alamatOtomatis='';
+let statusAlamatServer='mencari server HP…';
 try{alamatServer=(localStorage.getItem('alamat-server-produk')||'')
- .replace(/\/$/,'');}catch(e){}
-function simpanAlamatServer(nilai){
+ .replace(/\/$/,'');
+ alamatManual=localStorage.getItem('alamat-server-manual')==='1';}catch(e){}
+function diGitHubPages(){
+ return location.hostname.endsWith('.github.io');}
+function alamatTunnelSah(nilai){
+ try{const u=new URL(String(nilai||'').trim());
+  if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash)
+   return '';
+  if(!/^[a-z0-9]+\.app\.lhr\.life$/.test(u.hostname))return '';
+  return u.origin;}catch(e){return '';}}
+function simpanAlamatServer(nilai,manual){
  alamatServer=String(nilai||'').trim().replace(/\/$/,'');
+ if(manual!==undefined)alamatManual=!!manual&&!!alamatServer;
  try{localStorage.setItem('alamat-server-produk',alamatServer);
+  localStorage.setItem('alamat-server-manual',alamatManual?'1':'0');
   if(typeof indPengguna!=='undefined'&&indPengguna&&
      indPengguna!=='tamu')
    localStorage.setItem('alamat-server-produk-'+indPengguna,
     alamatServer);}catch(e){}
- if(typeof jadwalSimpanServer==='function')
+ if(alamatManual&&typeof jadwalSimpanServer==='function')
   jadwalSimpanServer('alamat-server',alamatServer);
  return alamatServer;}
+let janjiAlamatServer=null;
+async function temukanAlamatServerOtomatis(){
+ if(!diGitHubPages()){statusAlamatServer='server ini (langsung)';
+  return alamatServer;}
+ try{
+  const r=await fetchAsli('server.json?ts='+Date.now(),
+   {cache:'no-store',credentials:'omit'});
+  if(!r.ok)throw new Error('server.json '+r.status);
+  const d=await r.json();
+  const sah=alamatTunnelSah(d&&(d.alamat||d.url));
+  if(!sah)throw new Error('alamat belum terbit');
+  alamatOtomatis=sah;
+  statusAlamatServer='terhubung otomatis ke server HP';
+  if(!alamatManual&&alamatServer!==sah)simpanAlamatServer(sah,false);
+  return alamatServer;
+ }catch(e){
+  statusAlamatServer=alamatServer?
+   'memakai alamat server HP terakhir; mencari alamat terbaru…':
+   'server HP belum ditemukan; mencari lagi otomatis…';
+  return alamatServer;}}
+function pastikanAlamatServer(){
+ if(!janjiAlamatServer)
+  janjiAlamatServer=temukanAlamatServerOtomatis()
+   .finally(()=>{janjiAlamatServer=null;});
+ return janjiAlamatServer;}
 function urlApi(jalur){
  return (alamatServer&&String(jalur).startsWith('/api/'))?
   alamatServer+jalur:jalur;}
 const fetchAsli=window.fetch.bind(window);
-window.fetch=function(jalur,opsi){
+window.fetch=async function(jalur,opsi){
+ if(diGitHubPages()&&String(jalur).startsWith('/api/')&&!alamatManual)
+  await pastikanAlamatServer();
  const o=Object.assign({credentials:'include'},opsi||{});
  return fetchAsli(urlApi(jalur),o);};
 const EventSourceAsli=window.EventSource;
 window.EventSource=function(jalur,opsi){
  return new EventSourceAsli(urlApi(jalur),
   Object.assign({withCredentials:true},opsi||{}));};
-function diGitHubPages(){
- return location.hostname.endsWith('.github.io');}
+if(diGitHubPages()){
+ pastikanAlamatServer();
+ setInterval(async()=>{
+  const sebelum=alamatServer;
+  await pastikanAlamatServer();
+  if(!alamatManual&&alamatServer&&alamatServer!==sebelum&&
+     typeof muatSayaAwal==='function'){
+   if(typeof sumberTick!=='undefined'&&sumberTick){
+    try{sumberTick.close();}catch(e){}sumberTick=null;}
+   muatSayaAwal(0);
+   if(typeof muatKatalog==='function')muatKatalog();
+   if(typeof muatHargaPublik==='function')muatHargaPublik();
+   if(typeof muatRiwayat==='function')muatRiwayat();}
+ },60000);}
 const KODE={XAUUSD:'Emas vs Dolar AS',XAGUSD:'Perak vs Dolar AS',BTCUSD:'Bitcoin vs Dolar AS',
 ETHUSD:'Ethereum vs Dolar AS',SOLUSD:'Solana vs Dolar AS',XRPUSD:'XRP vs Dolar AS',
 USTEC:'Indeks Nasdaq 100',US500:'Indeks S&P 500',US30:'Indeks Dow Jones',
@@ -1809,23 +1860,34 @@ function kosongkanFormKunci(){
 }
 let kunciSaya=null;
 function htmlAlamatServer(){
- return '<div class="strip-kunci" id="strip-alamat">🌐 Server data: '+
-  '<b>'+escHtml(alamatServer||'server ini (langsung)')+'</b>'+
-  '<input id="input-alamat-server" style="flex:1;min-width:180px;'+
-  'background:#131722;color:#d1d4dc;border:1px solid #363c4e;'+
-  'border-radius:6px;padding:8px" placeholder="Alamat tunnel server '+
-  'HP, contoh https://xxxx.app.lhr.life" value="'+
-  escHtml(alamatServer)+'">'+
+ if(!diGitHubPages())return '';
+ return '<details class="strip-kunci" id="strip-alamat">'+
+  '<summary>🌐 Server HP: <b>'+escHtml(statusAlamatServer)+
+  '</b> · pengaturan</summary>'+
+  '<span class="sub">Alamat server ditemukan otomatis, tidak perlu '+
+  'diisi. Kolom ini hanya cadangan manual. Kunci Exness tidak '+
+  'disimpan di GitHub.</span>'+
+  '<input id="input-alamat-server" style="flex:1;min-width:0;'+
+  'width:100%;background:#131722;color:#d1d4dc;'+
+  'border:1px solid #363c4e;border-radius:6px;padding:8px" '+
+  'placeholder="Cadangan manual (boleh kosong)" value="'+
+  escHtml(alamatManual?alamatServer:'')+'">'+
   '<button class="chip-daftar" onclick="terapkanAlamatServer()">'+
-  'Simpan alamat</button>'+
-  '<span class="sub">Halaman tetap di GitHub Pages, data dari '+
-  'server HP. Bila alamat tunnel berubah, ganti di sini. Kunci '+
-  'Exness tidak disimpan di GitHub.</span></div>';}
+  'Simpan cadangan</button>'+
+  '<button class="chip-daftar" onclick="pakaiAlamatOtomatis()">'+
+  'Pakai otomatis</button></details>';}
+async function pakaiAlamatOtomatis(){
+ simpanAlamatServer('',false);await pastikanAlamatServer();
+ tampilStatus('Alamat server otomatis: '+
+  (alamatServer||'belum ditemukan, mencari lagi…'));
+ kunciSaya=null;segarkanStripKunci();
+ muatSayaAwal(0);muatKatalog();muatHargaPublik();muatRiwayat();}
 function terapkanAlamatServer(){
  const el=document.getElementById('input-alamat-server');
- const nilai=simpanAlamatServer(el?el.value:'');
- tampilStatus(nilai?('Alamat server disimpan: '+nilai+
-  ' — memuat ulang status…'):'Alamat server dikosongkan.');
+ const nilai=simpanAlamatServer(el?el.value:'',true);
+ tampilStatus(nilai?('Cadangan alamat server disimpan: '+nilai+
+  ' — memuat ulang status…'):'Kembali ke alamat otomatis.');
+ if(!nilai){pakaiAlamatOtomatis();return;}
  kunciSaya=null;segarkanStripKunci();
  muatSayaAwal(0);muatKatalog();muatHargaPublik();muatRiwayat();}
 function htmlStripKunci(){
@@ -11473,17 +11535,9 @@ function tampilMasukHalaman(pesan){
   'HP'+(alamatServer?' di '+escHtml(alamatServer):'')+
   '; kunci Exness tersimpan terenkripsi di server HP, bukan di '+
   'GitHub.</p>'+
-  (diGitHubPages()&&!alamatServer?
-   '<p class="sub" style="color:#f7b731">Alamat server HP belum '+
-   'diatur. Isi alamat tunnel server HP dulu:</p>'+
-   '<input id="masuk-alamat" placeholder="https://xxxx.app.lhr.life" '+
-   'style="width:100%;padding:12px;margin:6px 0;background:#131722;'+
-   'color:#d1d4dc;border:1px solid #363c4e;border-radius:6px">'+
-   '<button class="chip-daftar" style="width:100%;padding:12px;'+
-   'background:#2962ff;color:#fff;border:0;border-radius:6px" '+
-   'onclick="simpanAlamatServer(document.getElementById('+
-   '\'masuk-alamat\').value);tampilMasukHalaman()">'+
-   'Simpan alamat server</button>':'')+
+  (diGitHubPages()?
+   '<p class="sub">Server HP ditemukan otomatis; tidak perlu '+
+   'mengisi alamat apa pun.</p>':'')+
   '<input id="masuk-nama" placeholder="Nama pengguna" '+
   'autocomplete="username" style="width:100%;padding:12px;'+
   'margin:6px 0;background:#131722;color:#d1d4dc;border:1px solid '+
@@ -11518,7 +11572,7 @@ async function kirimMasukHalaman(jenis){
   muatSayaAwal(0);muatKatalog();muatHargaPublik();muatRiwayat();
  }catch(e){
   pesan.textContent='Server HP tidak terjangkau atau masuk gagal: '+
-   e.message+'. Periksa alamat tunnel server HP, lalu coba lagi.';}}
+   e.message+'. Server HP dicari lagi otomatis, lalu coba lagi.';}}
 async function muatSayaAwal(percobaan){
  try{
   const r=await fetch('/api/saya');
@@ -11535,8 +11589,9 @@ async function muatSayaAwal(percobaan){
    await muatDataServer(d.nama);
    langkahAman('keadaan pengguna',segarkanKeadaanPengguna);
    try{const alamatTersimpan=bacaSimpan('alamat-server','');
-    if(alamatTersimpan&&alamatTersimpan!==alamatServer)
-     simpanAlamatServer(alamatTersimpan);}catch(e){}
+    if(alamatManual&&alamatTersimpan&&
+       alamatTersimpan!==alamatServer)
+     simpanAlamatServer(alamatTersimpan,true);}catch(e){}
    langkahAman('indikator pengguna',
     ()=>muatPengaturanIndikator(d.nama));
    langkahAman('pengaturan pengguna',muatSemuaPengguna);
@@ -11554,14 +11609,13 @@ async function muatSayaAwal(percobaan){
   // terlihat belum terhubung selamanya: coba lagi berkala, dan
   // jujur di strip bila server tidak terjangkau.
   const strip=document.getElementById('strip-kunci');
-  if(strip)strip.textContent='⚠ Server HP tidak terjangkau'+
-   (alamatServer?' di '+alamatServer:'')+
-   ' — periksa alamat tunnel di pengaturan alamat server, '+
-   'mencoba lagi…';
+  if(strip)strip.textContent='⚠ Server HP belum terjangkau — '+
+   'alamat terbaru dicari otomatis, mencoba lagi…';
+  if(diGitHubPages()&&!alamatManual)pastikanAlamatServer();
   if((percobaan||0)<12)
    setTimeout(()=>muatSayaAwal((percobaan||0)+1),5000);
-  else tampilMasukHalaman('Server HP tidak terjangkau. Periksa '+
-   'alamat tunnel server HP.');
+  else tampilMasukHalaman('Server HP belum terjangkau. '+
+   'Alamat terbaru dicari otomatis; coba masuk lagi sebentar.');
  }
 }
 muatSayaAwal(0);
