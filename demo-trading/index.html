@@ -17,12 +17,15 @@ input{background:#111;color:#eee;border:1px solid #333;border-radius:8px;padding
 bukan sinyal dan bukan janji profit. Trading berisiko kehilangan modal.</p>
 
 <div class="kartu"><b>🔑 Kunci API Exness Anda (opsional, versi penuh)</b>
-<p class="sub">Kredensial tersimpan terenkripsi di server dan tidak ditampilkan lagi.
+<p class="sub">Periksa sebelum menempel: API Key adalah kode identitas dari halaman API Exness.
+Private Key adalah 128 karakter hex (angka 0-9 dan huruf a-f) hasil Generate key.
+Jangan tertukar, jangan tambahkan spasi. Kredensial tersimpan terenkripsi di server
+dan tidak ditampilkan lagi.
 Izin yang diminta hanya baca harga dan akun. Kosongkan untuk demo harga publik.</p>
-<input id="api-key" placeholder="API Key Exness Anda" autocomplete="off">
-<input id="api-secret" type="password" placeholder="Private Key Exness Anda" autocomplete="off">
-<input id="nomor-akun" placeholder="Nomor akun Exness Anda" autocomplete="off">
-<input id="access-point" placeholder="Access point akun Anda (dari Exness)" autocomplete="off">
+<input id="api-key" placeholder="API Key Anda (dari halaman API Exness, tempel persis)" autocomplete="off">
+<input id="api-secret" type="password" placeholder="Private Key Anda (128 karakter hex, jangan tertukar dengan API Key)" autocomplete="off">
+<input id="nomor-akun" placeholder="Nomor akun Anda (angka akun trading Exness)" autocomplete="off">
+<input id="access-point" placeholder="Access point akun Anda (alamat server dari halaman API Exness)" autocomplete="off">
 <button class="alat" onclick="sambungExness()">Sambungkan ke WebSocket Exness</button>
 <button class="alat" onclick="hapusKunci()">Hapus kunci</button>
 <p class="sub" id="status-kunci"></p></div>
